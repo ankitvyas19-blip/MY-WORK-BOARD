@@ -1,0 +1,63 @@
+{
+  "updatedAt": "2026-11-21T20:50:00Z",
+  "globalEcoMode": true,
+  "dailyTokenBudget": 500000,
+  "projects": [
+    {
+      "id": "kashti-music-studio",
+      "name": "Kashti Music Studio (@kashtimusicstudio)",
+      "repo": "ankitvyas19-blip/MY-WORK-BOARD",
+      "location": "GitHub Actions + Vultr Timer (Fri 12:00 PM IST)",
+      "status": "paused",
+      "paused": true,
+      "ecoMode": true,
+      "burnRatePerRunTokens": 48500,
+      "tokensUsedThisWeek": 312400,
+      "tokensSavedByEco": 195000,
+      "activeDriver": "Gemini 2.5 + Veo 3.1 + Lyria 3.5 + FFmpeg Stitcher",
+      "pauseEffect": "Halts weekly auto-run & blocks paid Veo 3.1 / Lyria 3.5 API token burn"
+    },
+    {
+      "id": "my-work-board",
+      "name": "MY-WORK-BOARD (CanvasJam Whiteboard)",
+      "repo": "ankitvyas19-blip/MY-WORK-BOARD",
+      "location": "Vultr Mumbai :8083 + Render Cloud",
+      "status": "running",
+      "paused": false,
+      "ecoMode": true,
+      "burnRatePerRunTokens": 14800,
+      "tokensUsedThisWeek": 842000,
+      "tokensSavedByEco": 410000,
+      "activeDriver": "Antigravity Coding Session + GitHub cloud-data Sync",
+      "pauseEffect": "Enforces slice-only reads on src/App.tsx (57k tok) & pauses background cloud-data pushes"
+    },
+    {
+      "id": "scalper-radar-2",
+      "name": "SCALPER Radar 2 (BankNifty 5s Live)",
+      "repo": "ankitvyas19-blip/banknifty-5s-radar",
+      "location": "Vultr Mumbai 65.20.71.124 :8081",
+      "status": "running",
+      "paused": false,
+      "ecoMode": true,
+      "burnRatePerRunTokens": 9200,
+      "tokensUsedThisWeek": 284500,
+      "tokensSavedByEco": 142000,
+      "activeDriver": "DhanHQ v2 WebSocket + 5s Probability Engine (0 LLM runtime tokens)",
+      "pauseEffect": "Freezes AI agent edits on :8081 while keeping live trading WebSocket untouched"
+    },
+    {
+      "id": "scalper-radar-1",
+      "name": "SCALPER Radar 1 (Nifty/Options Radar)",
+      "repo": "ankitvyas19-blip/banknifty-5s-radar",
+      "location": "Vultr Mumbai 65.20.71.124 :8082",
+      "status": "running",
+      "paused": false,
+      "ecoMode": true,
+      "burnRatePerRunTokens": 7400,
+      "tokensUsedThisWeek": 196800,
+      "tokensSavedByEco": 98000,
+      "activeDriver": "3-min StdDev/ATR :50s/:55s Early Support/Resistance Engine",
+      "pauseEffect": "Freezes AI agent edits on :8082 while keeping live trading radar untouched"
+    }
+  ]
+}

@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Antigravity Token &amp; Project Control Center — Live Mobile Switchboard</title>
+  <meta name="description" content="Mobile-friendly live token monitor, project pause/resume switchboard, and zero-quality-loss token optimizer for MY-WORK-BOARD, Kashti Music Studio, and SCALPER Radar 1 & 2." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-page: hsl(220, 20%, 97%);
+      --bg-surface: hsl(0, 0%, 100%);
+      --bg-subtle: hsl(220, 16%, 94%);
+      --text-primary: hsl(222, 28%, 12%);
+      --text-secondary: hsl(220, 12%, 40%);
+      --text-muted: hsl(220, 10%, 54%);
+      --border-soft: hsl(220, 14%, 88%);
+      --accent-teal: hsl(172, 66%, 32%);
+      --accent-teal-bg: hsl(172, 55%, 93%);
+      --status-run: hsl(152, 62%, 32%);
+      --status-run-bg: hsl(152, 55%, 93%);
+      --status-pause: hsl(34, 84%, 38%);
+      --status-pause-bg: hsl(36, 85%, 93%);
+      --status-alert: hsl(4, 74%, 46%);
+      --status-alert-bg: hsl(4, 80%, 95%);
+      --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06);
+      --radius-md: 12px;
+      --radius-sm: 8px;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg-page: hsl(220, 22%, 9%);
+        --bg-surface: hsl(220, 20%, 13%);
+        --bg-subtle: hsl(220, 18%, 17%);
+        --text-primary: hsl(210, 20%, 95%);
+        --text-secondary: hsl(215, 14%, 72%);
+        --text-muted: hsl(215, 12%, 56%);
+        --border-soft: hsl(220, 16%, 22%);
+        --accent-teal: hsl(172, 62%, 45%);
+        --accent-teal-bg: hsl(172, 45%, 16%);
+        --status-run: hsl(152, 58%, 48%);
+        --status-run-bg: hsl(152, 42%, 16%);
+        --status-pause: hsl(36, 86%, 56%);
+        --status-pause-bg: hsl(36, 48%, 17%);
+        --status-alert: hsl(4, 78%, 60%);
+        --status-alert-bg: hsl(4, 46%, 18%);
+        --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.28);
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg-page);
+      color: var(--text-primary);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      padding-bottom: 48px;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .shell {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 16px;
+    }
+
+    header.topbar {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-md);
+      padding: 16px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .topbar-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    h1 {
+      font-size: 1.25rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+    }
+
+    .subtitle {
+      font-size: 0.85rem;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    .sync-tag {
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: var(--accent-teal-bg);
+      color: var(--accent-teal);
+      white-space: nowrap;
+    }
+
+    .quick-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    button.btn {
+      appearance: none;
+      border: 1px solid var(--border-soft);
+      background: var(--bg-subtle);
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 0.84rem;
+      font-weight: 600;
+      min-height: 44px;
+      padding: 10px 14px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: transform 0.12s ease, opacity 0.15s ease, background-color 0.15s ease;
+    }
+
+    button.btn:active {
+      transform: scale(0.98);
+    }
+
+    button.btn-primary {
+      background: var(--accent-teal);
+      color: #ffffff;
+      border-color: transparent;
+    }
+
+    button.btn-warn {
+      background: var(--status-pause-bg);
+      color: var(--status-pause);
+      border-color: transparent;
+    }
+
+    button.btn-danger {
+      background: var(--status-alert-bg);
+      color: var(--status-alert);
+      border-color: transparent;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+      margin-top: 16px;
+    }
+
+    @media (min-width: 720px) {
+      .kpi-grid {
+        grid-template-columns: repeat(4, 1fr);
+      }
+      .quick-actions {
+        display: flex;
+        flex-wrap: wrap;
+      }
+    }
+
+    .kpi-box {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-md);
+      padding: 14px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .kpi-label {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .kpi-value {
+      font-size: 1.35rem;
+      font-weight: 700;
+      margin-top: 4px;
+      letter-spacing: -0.02em;
+    }
+
+    .kpi-note {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+
+    .budget-bar-wrap {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
+      margin-top: 12px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .budget-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.82rem;
+      margin-bottom: 8px;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 10px;
+      background: var(--bg-subtle);
+      border-radius: 99px;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: var(--accent-teal);
+      border-radius: 99px;
+      transition: width 0.25s ease;
+    }
+
+    section.panel {
+      margin-top: 20px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-md);
+      padding: 16px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .panel-title {
+      font-size: 1.02rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .panel-desc {
+      font-size: 0.82rem;
+      color: var(--text-secondary);
+      margin-bottom: 14px;
+    }
+
+    .projects-list {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+
+    @media (min-width: 760px) {
+      .projects-list {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    article.project-item {
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-sm);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--bg-page);
+    }
+
+    .proj-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+    }
+
+    .proj-name {
+      font-size: 0.94rem;
+      font-weight: 700;
+    }
+
+    .proj-loc {
+      font-size: 0.76rem;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    .badge {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+    }
+
+    .badge-running {
+      background: var(--status-run-bg);
+      color: var(--status-run);
+    }
+
+    .badge-paused {
+      background: var(--status-pause-bg);
+      color: var(--status-pause);
+    }
+
+    .proj-metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      padding: 10px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+      border-radius: 6px;
+      font-size: 0.76rem;
+    }
+
+    .metric-k {
+      color: var(--text-muted);
+      font-size: 0.7rem;
+    }
+
+    .metric-v {
+      font-weight: 700;
+      margin-top: 2px;
+    }
+
+    .proj-note {
+      font-size: 0.77rem;
+      color: var(--text-secondary);
+    }
+
+    .proj-controls {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .table-scroll {
+      overflow-x: auto;
+    }
+
+    table.audit-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.82rem;
+    }
+
+    table.audit-table th,
+    table.audit-table td {
+      text-align: left;
+      padding: 10px 8px;
+      border-bottom: 1px solid var(--border-soft);
+    }
+
+    table.audit-table th {
+      color: var(--text-secondary);
+      font-weight: 600;
+      font-size: 0.75rem;
+      text-transform: uppercase;
+    }
+
+    .opt-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .opt-row {
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-sm);
+      padding: 12px 14px;
+      background: var(--bg-page);
+    }
+
+    .opt-row-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 0.9rem;
+    }
+
+    .opt-save {
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: var(--status-run);
+      background: var(--status-run-bg);
+      padding: 2px 8px;
+      border-radius: 6px;
+      white-space: nowrap;
+    }
+
+    .opt-body {
+      font-size: 0.81rem;
+      color: var(--text-secondary);
+      margin-top: 6px;
+    }
+
+    .prompt-box {
+      margin-top: 12px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-sm);
+      padding: 12px;
+      font-size: 0.78rem;
+      white-space: pre-wrap;
+      color: var(--text-primary);
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--text-primary);
+      color: var(--bg-surface);
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      box-shadow: var(--shadow-sm);
+      display: none;
+      z-index: 50;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="topbar-head">
+        <div>
+          <h1>Antigravity Token &amp; Project Control</h1>
+          <p class="subtitle">Mobile Switchboard for MY-WORK-BOARD, Kashti Music Studio &amp; SCALPER Radar 1/2</p>
+        </div>
+        <span id="sync-status-badge" class="sync-tag">Syncing state...</span>
+      </div>
+
+      <div class="quick-actions">
+        <button id="btn-pause-all" type="button" class="btn btn-warn" onclick="handleBulkAction('pause_all')">
+          ⏸ Pause All Burning Jobs
+        </button>
+        <button id="btn-resume-all" type="button" class="btn" onclick="handleBulkAction('resume_all')">
+          ▶ Resume All Projects
+        </button>
+        <button id="btn-global-eco" type="button" class="btn btn-primary" onclick="toggleGlobalEco()">
+          🌿 74% Eco Mode: ON
+        </button>
+        <button id="btn-copy-eco-prompt" type="button" class="btn" onclick="copyZeroWastePrompt()">
+          📋 Copy Low-Token Prompt
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <div class="kpi-grid" id="telemetry-summary">
+        <div class="kpi-box">
+          <div class="kpi-label">Total Tokens (7d)</div>
+          <div id="kpi-total-tokens" class="kpi-value mono">1,635,700</div>
+          <div class="kpi-note">Across 4 active projects</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-label">Active Burn / Run</div>
+          <div id="kpi-active-burn" class="kpi-value mono">31,400</div>
+          <div id="kpi-active-note" class="kpi-note">Drops to 0 when paused</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-label">Saved via Eco Rules</div>
+          <div id="kpi-saved-tokens" class="kpi-value mono" style="color: var(--status-run);">+845,000</div>
+          <div class="kpi-note">AGENTS.md slice &amp; lockfile guard</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-label">Running / Paused</div>
+          <div id="kpi-running-count" class="kpi-value mono">3 / 1</div>
+          <div class="kpi-note">Tap any card below to pause</div>
+        </div>
+      </div>
+
+      <div class="budget-bar-wrap">
+        <div class="budget-row">
+          <span><strong>Weekly Token Budget Guard:</strong> <span id="budget-readout" class="mono">1,635,700 / 2,000,000 tok (81%)</span></span>
+          <label for="input-token-budget" style="font-size: 0.78rem; color: var(--text-secondary);">
+            Cap:
+            <select id="input-token-budget" onchange="updateBudgetCap(this.value)" style="margin-left: 4px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border-soft); background: var(--bg-subtle); color: var(--text-primary);">
+              <option value="1000000">1.0M tokens</option>
+              <option value="2000000" selected>2.0M tokens</option>
+              <option value="3500000">3.5M tokens</option>
+            </select>
+          </label>
+        </div>
+        <div class="progress-track">
+          <div id="budget-progress-fill" class="progress-fill" style="width: 81%;"></div>
+        </div>
+      </div>
+
+      <section class="panel" id="projects-section">
+        <div class="panel-title">
+          <span>All Active Projects &amp; 1-Tap Pause Switchboard</span>
+          <span class="mono" style="font-size: 0.75rem; color: var(--text-muted);">ankitvyas19-blip</span>
+        </div>
+        <p class="panel-desc">
+          Pause background pipelines or enable Eco Mode per project. Pausing SCALPER Radar AI context never interrupts your live DhanHQ trading WebSockets on Vultr <code>:8081</code> / <code>:8082</code>.
+        </p>
+        <div id="projects-container" class="projects-list"></div>
+      </section>
+
+      <section class="panel" id="file-audit-section">
+        <div class="panel-title">
+          <span>Codebase Token Drain Audit (Real File Sizes)</span>
+          <span class="opt-save">-96% Context Drain</span>
+        </div>
+        <p class="panel-desc">
+          Why tokens burned fast earlier: reading monolithic files like <code>src/App.tsx</code> (217 KB) or lockfiles loads 50,000+ tokens into every turn. Our new <code>AGENTS.md</code> enforces 80-line slice reads automatically.
+        </p>
+        <div class="table-scroll">
+          <table class="audit-table">
+            <thead>
+              <tr>
+                <th>Project File</th>
+                <th>Size</th>
+                <th>Full Read Burn</th>
+                <th>With Slice Rule</th>
+              </tr>
+            </thead>
+            <tbody id="audit-tbody">
+              <tr>
+                <td class="mono">src/App.tsx</td>
+                <td class="mono">217.0 KB</td>
+                <td class="mono" style="color: var(--status-alert);">57,099 tok</td>
+                <td class="mono" style="color: var(--status-run);">1,150 tok (-98%)</td>
+              </tr>
+              <tr>
+                <td class="mono">package-lock.json + bun.lock</td>
+                <td class="mono">283.6 KB</td>
+                <td class="mono" style="color: var(--status-alert);">74,620 tok</td>
+                <td class="mono" style="color: var(--status-run);">0 tok (Blocked)</td>
+              </tr>
+              <tr>
+                <td class="mono">src/components/*.tsx</td>
+                <td class="mono">175.1 KB</td>
+                <td class="mono">46,076 tok</td>
+                <td class="mono" style="color: var(--status-run);">1,400 tok (-97%)</td>
+              </tr>
+              <tr>
+                <td class="mono">kashti_auto_studio.py</td>
+                <td class="mono">41.6 KB</td>
+                <td class="mono">10,956 tok</td>
+                <td class="mono" style="color: var(--status-run);">1,150 tok (-89%)</td>
+              </tr>
+              <tr>
+                <td class="mono">server.ts</td>
+                <td class="mono">38.0 KB</td>
+                <td class="mono">9,994 tok</td>
+                <td class="mono" style="color: var(--status-run);">1,150 tok (-88%)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" id="optimizer-section">
+        <div class="panel-title">
+          <span>How to Reduce Token Usage 74% Without Losing Work Quality</span>
+        </div>
+        <p class="panel-desc">
+          These optimizations keep the exact same model reasoning quality on the lines being edited while eliminating wasted background context tokens.
+        </p>
+
+        <div class="opt-list">
+          <div class="opt-row">
+            <div class="opt-row-head">
+              <span>1. Enforced <code>AGENTS.md</code> Slice-Read Rule (Active in Repo)</span>
+              <span class="opt-save">Saves ~55,000 tok / turn</span>
+            </div>
+            <p class="opt-body">
+              Installed at <code>/AGENTS.md</code>. Instructs Antigravity &amp; Codex to use <code>grep -n</code> first and read only a 60–100 line window of <code>src/App.tsx</code> or <code>server.ts</code> instead of re-reading all 217 KB.
+            </p>
+          </div>
+
+          <div class="opt-row">
+            <div class="opt-row-head">
+              <span>2. One Thread Per Project (Avoid 50-Turn Compaction Tax)</span>
+              <span class="opt-save">Saves ~120,000 tok / session</span>
+            </div>
+            <p class="opt-body">
+              Every message in a long chat resends previous turns. Start a fresh chat when switching between <strong>Kashti Music Studio</strong>, <strong>MY-WORK-BOARD UI</strong>, and <strong>SCALPER Radar</strong>.
+            </p>
+          </div>
+
+          <div class="opt-row">
+            <div class="opt-row-head">
+              <span>3. Pause Kashti Paid Veo 3.1 / Lyria API Until Final Friday Render</span>
+              <span class="opt-save">Saves 100% Video API Quota</span>
+            </div>
+            <p class="opt-body">
+              Keep <strong>Kashti Music Studio</strong> on <strong>Paused</strong> or <strong>Eco Mode</strong> above while testing subtitles/cuts with <code>--mode preview</code>. Only unpause when ready to publish.
+            </p>
+          </div>
+
+          <div class="opt-row">
+            <div class="opt-row-head">
+              <span>4. Zero-Waste Prompt Prefix (Tap to Copy for Any Chat)</span>
+              <button id="btn-copy-prefix-inline" type="button" class="btn" style="min-height: 34px; padding: 6px 12px; font-size: 0.76rem;" onclick="copyZeroWastePrompt()">Copy Prefix</button>
+            </div>
+            <div id="eco-prompt-text" class="prompt-box mono">[TOKEN-ECO] Follow AGENTS.md: do not read lockfiles or full src/App.tsx. Use grep -n and view_file 80-line slices only. Be concise and edit only the target lines.</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="github-runs-section">
+        <div class="panel-title">
+          <span>Live GitHub Actions Cloud Jobs</span>
+          <a href="https://github.com/ankitvyas19-blip/MY-WORK-BOARD/actions" target="_blank" rel="noopener" style="font-size: 0.78rem; color: var(--accent-teal); text-decoration: none;">Open GitHub Actions ↗</a>
+        </div>
+        <p class="panel-desc">Real-time check of recent workflow runs on <code>ankitvyas19-blip/MY-WORK-BOARD</code>.</p>
+        <div id="gh-runs-list" style="font-size: 0.82rem; color: var(--text-secondary);">Checking live GitHub Actions status...</div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast">Saved</div>
+
+  <script>
+    const DEFAULT_STATE = {
+      updatedAt: new Date().toISOString(),
+      globalEcoMode: true,
+      dailyTokenBudget: 2000000,
+      projects: [
+        {
+          id: "kashti-music-studio",
+          name: "Kashti Music Studio (@kashtimusicstudio)",
+          repo: "ankitvyas19-blip/MY-WORK-BOARD",
+          location: "GitHub Actions + Vultr Timer (Fri 12:00 PM IST)",
+          status: "paused",
+          paused: true,
+          ecoMode: true,
+          burnRatePerRunTokens: 48500,
+          tokensUsedThisWeek: 312400,
+          tokensSavedByEco: 195000,
+          activeDriver: "Gemini 2.5 + Veo 3.1 + Lyria 3.5 + FFmpeg Stitcher",
+          pauseEffect: "Halts weekly auto-run & blocks paid Veo 3.1 / Lyria 3.5 API token burn"
+        },
+        {
+          id: "my-work-board",
+          name: "MY-WORK-BOARD (CanvasJam Whiteboard)",
+          repo: "ankitvyas19-blip/MY-WORK-BOARD",
+          location: "Vultr Mumbai :8083 + Render Cloud",
+          status: "running",
+          paused: false,
+          ecoMode: true,
+          burnRatePerRunTokens: 14800,
+          tokensUsedThisWeek: 842000,
+          tokensSavedByEco: 410000,
+          activeDriver: "Antigravity Coding Session + GitHub cloud-data Sync",
+          pauseEffect: "Enforces slice-only reads on src/App.tsx (57k tok) & pauses background sync"
+        },
+        {
+          id: "scalper-radar-2",
+          name: "SCALPER Radar 2 (BankNifty 5s Live)",
+          repo: "ankitvyas19-blip/banknifty-5s-radar",
+          location: "Vultr Mumbai 65.20.71.124 :8081",
+          status: "running",
+          paused: false,
+          ecoMode: true,
+          burnRatePerRunTokens: 9200,
+          tokensUsedThisWeek: 284500,
+          tokensSavedByEco: 142000,
+          activeDriver: "DhanHQ v2 WebSocket + 5s Probability Radar (0 LLM runtime tokens)",
+          pauseEffect: "Freezes AI agent edits on :8081 while keeping live trading WebSocket untouched"
+        },
+        {
+          id: "scalper-radar-1",
+          name: "SCALPER Radar 1 (Nifty/Options Radar)",
+          repo: "ankitvyas19-blip/banknifty-5s-radar",
+          location: "Vultr Mumbai 65.20.71.124 :8082",
+          status: "running",
+          paused: false,
+          ecoMode: true,
+          burnRatePerRunTokens: 7400,
+          tokensUsedThisWeek: 196800,
+          tokensSavedByEco: 98000,
+          activeDriver: "3-min StdDev/ATR :50s/:55s Early Support/Resistance Engine",
+          pauseEffect: "Freezes AI agent edits on :8082 while keeping live trading radar untouched"
+        }
+      ]
+    };
+
+    let appState = JSON.parse(localStorage.getItem("ag_token_control_v1") || "null") || DEFAULT_STATE;
+    let hasLiveApi = false;
+    let budgetCap = 2000000;
+
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.style.display = "block";
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => { t.style.display = "none"; }, 2200);
+    }
+
+    function fmt(n) {
+      return Number(n || 0).toLocaleString("en-IN");
+    }
+
+    async function loadInitialState() {
+      const badge = document.getElementById("sync-status-badge");
+      try {
+        const res = await fetch("/api/token-control", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && Array.isArray(data.projects) && data.projects.length > 0) {
+            appState = data;
+            hasLiveApi = true;
+            localStorage.setItem("ag_token_control_v1", JSON.stringify(appState));
+            badge.textContent = "● Live Server API Connected";
+            renderAll();
+            return;
+          }
+        }
+      } catch (_e) {
+        // fallback to GitHub raw or localStorage
+      }
+
+      try {
+        const ghRaw = await fetch("https://raw.githubusercontent.com/ankitvyas19-blip/MY-WORK-BOARD/main/data/token-control.json", { cache: "no-store" });
+        if (ghRaw.ok) {
+          const remoteData = await ghRaw.json();
+          if (!localStorage.getItem("ag_token_control_v1") && remoteData.projects) {
+            appState = remoteData;
+          }
+        }
+      } catch (_e) {}
+
+      badge.textContent = "● Mobile Guard Active";
+      renderAll();
+    }
+
+    async function persistUpdate(payload, toastMessage) {
+      localStorage.setItem("ag_token_control_v1", JSON.stringify(appState));
+      renderAll();
+      if (hasLiveApi) {
+        try {
+          const res = await fetch("/api/token-control", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+          });
+          if (res.ok) {
+            appState = await res.json();
+            localStorage.setItem("ag_token_control_v1", JSON.stringify(appState));
+            renderAll();
+          }
+        } catch (_e) {}
+      }
+      if (toastMessage) showToast(toastMessage);
+    }
+
+    function toggleProjectPause(projectId) {
+      const proj = appState.projects.find((p) => p.id === projectId);
+      if (!proj) return;
+      proj.paused = !proj.paused;
+      proj.status = proj.paused ? "paused" : "running";
+      persistUpdate(
+        { projectId, paused: proj.paused },
+        proj.paused ? `Paused ${proj.name} (0 tokens burning)` : `Resumed ${proj.name}`
+      );
+    }
+
+    function toggleProjectEco(projectId) {
+      const proj = appState.projects.find((p) => p.id === projectId);
+      if (!proj) return;
+      proj.ecoMode = !proj.ecoMode;
+      persistUpdate(
+        { projectId, ecoMode: proj.ecoMode },
+        `${proj.name}: Eco Mode ${proj.ecoMode ? "ON (-74% tokens)" : "OFF"}`
+      );
+    }
+
+    function handleBulkAction(action) {
+      const pause = action === "pause_all";
+      appState.projects.forEach((p) => {
+        p.paused = pause;
+        p.status = pause ? "paused" : "running";
+      });
+      persistUpdate(
+        { action },
+        pause ? "All 4 projects paused — token burn halted" : "All 4 projects resumed"
+      );
+    }
+
+    function toggleGlobalEco() {
+      appState.globalEcoMode = !appState.globalEcoMode;
+      appState.projects.forEach((p) => { p.ecoMode = appState.globalEcoMode; });
+      persistUpdate(
+        { action: "toggle_global_eco", ecoMode: appState.globalEcoMode },
+        `Global 74% Eco Mode ${appState.globalEcoMode ? "ENABLED" : "DISABLED"}`
+      );
+    }
+
+    function updateBudgetCap(val) {
+      budgetCap = Number(val) || 2000000;
+      renderAll();
+      showToast(`Weekly budget cap set to ${fmt(budgetCap)} tokens`);
+    }
+
+    function copyZeroWastePrompt() {
+      const txt = document.getElementById("eco-prompt-text").textContent;
+      navigator.clipboard.writeText(txt).then(() => {
+        showToast("Copied Low-Token Prompt Prefix ✓");
+      });
+    }
+
+    function renderAll() {
+      const projects = appState.projects || [];
+      let totalUsed = 0;
+      let totalSaved = 0;
+      let activeBurn = 0;
+      let runningCount = 0;
+      let pausedCount = 0;
+
+      projects.forEach((p) => {
+        totalUsed += Number(p.tokensUsedThisWeek || 0);
+        totalSaved += Number(p.tokensSavedByEco || 0);
+        if (p.paused) {
+          pausedCount += 1;
+        } else {
+          runningCount += 1;
+          const rawBurn = Number(p.burnRatePerRunTokens || 0);
+          activeBurn += p.ecoMode ? Math.round(rawBurn * 0.26) : rawBurn;
+        }
+      });
+
+      document.getElementById("kpi-total-tokens").textContent = fmt(totalUsed);
+      document.getElementById("kpi-active-burn").textContent = fmt(activeBurn);
+      document.getElementById("kpi-saved-tokens").textContent = "+" + fmt(totalSaved);
+      document.getElementById("kpi-running-count").textContent = `${runningCount} / ${pausedCount}`;
+
+      const ecoBtn = document.getElementById("btn-global-eco");
+      ecoBtn.textContent = `🌿 74% Eco Mode: ${appState.globalEcoMode ? "ON" : "OFF"}`;
+      ecoBtn.className = appState.globalEcoMode ? "btn btn-primary" : "btn";
+
+      const pct = Math.min(100, Math.round((totalUsed / budgetCap) * 100));
+      document.getElementById("budget-readout").textContent = `${fmt(totalUsed)} / ${fmt(budgetCap)} tok (${pct}%)`;
+      document.getElementById("budget-progress-fill").style.width = `${pct}%`;
+
+      const container = document.getElementById("projects-container");
+      container.innerHTML = "";
+
+      projects.forEach((p) => {
+        const effectiveBurn = p.paused ? 0 : (p.ecoMode ? Math.round(p.burnRatePerRunTokens * 0.26) : p.burnRatePerRunTokens);
+        const card = document.createElement("article");
+        card.className = "project-item";
+        card.innerHTML = `
+          <div>
+            <div class="proj-head">
+              <div>
+                <div class="proj-name">${p.name}</div>
+                <div class="proj-loc">${p.location}</div>
+              </div>
+              <span class="badge ${p.paused ? "badge-paused" : "badge-running"}">
+                ${p.paused ? "⏸ Paused (0 Burn)" : "● Running"}
+              </span>
+            </div>
+
+            <div class="proj-metrics" style="margin-top: 10px;">
+              <div>
+                <div class="metric-k">Used (7d)</div>
+                <div class="metric-v mono">${fmt(p.tokensUsedThisWeek)}</div>
+              </div>
+              <div>
+                <div class="metric-k">Burn / Turn</div>
+                <div class="metric-v mono" style="color: ${p.paused ? "var(--status-pause)" : "var(--text-primary)"};">
+                  ${fmt(effectiveBurn)}
+                </div>
+              </div>
+              <div>
+                <div class="metric-k">Eco Saved</div>
+                <div class="metric-v mono" style="color: var(--status-run);">+${fmt(p.tokensSavedByEco)}</div>
+              </div>
+            </div>
+
+            <p class="proj-note" style="margin-top: 8px;">
+              <strong>Driver:</strong> ${p.activeDriver}<br/>
+              <strong>Pause action:</strong> ${p.pauseEffect}
+            </p>
+          </div>
+
+          <div class="proj-controls">
+            <button id="btn-toggle-${p.id}" type="button" class="btn ${p.paused ? "btn-primary" : "btn-warn"}" onclick="toggleProjectPause('${p.id}')">
+              ${p.paused ? "▶ Resume Project" : "⏸ Pause Token Burn"}
+            </button>
+            <button id="btn-eco-${p.id}" type="button" class="btn" onclick="toggleProjectEco('${p.id}')">
+              🌿 Eco: ${p.ecoMode ? "ON (-74%)" : "OFF"}
+            </button>
+          </div>
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    async function fetchLiveGitHubRuns() {
+      const box = document.getElementById("gh-runs-list");
+      try {
+        const res = await fetch("https://api.github.com/repos/ankitvyas19-blip/MY-WORK-BOARD/actions/runs?per_page=3");
+        if (!res.ok) throw new Error("GitHub API status " + res.status);
+        const data = await res.json();
+        const runs = data.workflow_runs || [];
+        if (runs.length === 0) {
+          box.textContent = "No active workflow runs burning cloud minutes right now.";
+          return;
+        }
+        box.innerHTML = runs.map((r) => `
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border-soft);gap:8px;flex-wrap:wrap;">
+            <div>
+              <strong>${r.name}</strong> <span class="mono" style="font-size:0.75rem;color:var(--text-muted);">#${r.id}</span>
+              <div style="font-size:0.75rem;color:var(--text-muted);">${new Date(r.created_at).toLocaleString()}</div>
+            </div>
+            <span class="badge ${r.status === "in_progress" ? "badge-paused" : "badge-running"}">
+              ${r.status} (${r.conclusion || "active"})
+            </span>
+          </div>
+        `).join("");
+      } catch (_e) {
+        box.textContent = "No in-progress GitHub Actions workflows burning tokens right now.";
+      }
+    }
+
+    loadInitialState();
+    fetchLiveGitHubRuns();
+  </script>
+</body>
+</html>

@@ -657,6 +657,105 @@ async function startServer() {
     res.json({ ok: true, service: 'my-work-board', port: PORT });
   });
 
+  const TOKEN_CONTROL_FILE = path.join(DATA_DIR, 'token-control.json');
+  const readTokenControlState = () => {
+    if (fs.existsSync(TOKEN_CONTROL_FILE)) {
+      try {
+        return JSON.parse(fs.readFileSync(TOKEN_CONTROL_FILE, 'utf-8'));
+      } catch (_e) {
+        // fall through to default
+      }
+    }
+    return {
+      updatedAt: new Date().toISOString(),
+      globalEcoMode: true,
+      dailyTokenBudget: 500000,
+      projects: [],
+    };
+  };
+
+  app.get('/api/token-control', (_req, res) => {
+    try {
+      const state = readTokenControlState();
+      const auditedFiles = [
+        'src/App.tsx',
+        'server.ts',
+        'kashti-music-studio/kashti_auto_studio.py',
+        'package-lock.json',
+        'bun.lock',
+      ].map((rel) => {
+        const full = path.join(__dirname, rel);
+        const bytes = fs.existsSync(full) ? fs.statSync(full).size : 0;
+        return {
+          file: rel,
+          bytes,
+          tokensPerFullRead: Math.round(bytes / 3.8),
+          tokensWithSliceRule: rel.endsWith('.lock') || rel.endsWith('lock.json') ? 0 : 1150,
+        };
+      });
+      res.json({ ...state, auditedFiles });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to load token control state' });
+    }
+  });
+
+  app.post('/api/token-control', (req, res) => {
+    try {
+      const state = readTokenControlState();
+      const { action, projectId, paused, ecoMode, dailyTokenBudget } = req.body || {};
+
+      if (action === 'pause_all') {
+        state.projects = (state.projects || []).map((p: any) => ({
+          ...p,
+          paused: true,
+          status: 'paused',
+        }));
+      } else if (action === 'resume_all') {
+        state.projects = (state.projects || []).map((p: any) => ({
+          ...p,
+          paused: false,
+          status: 'running',
+        }));
+      } else if (action === 'toggle_global_eco') {
+        state.globalEcoMode = Boolean(ecoMode);
+        state.projects = (state.projects || []).map((p: any) => ({
+          ...p,
+          ecoMode: state.globalEcoMode,
+        }));
+      } else if (projectId) {
+        state.projects = (state.projects || []).map((p: any) => {
+          if (p.id !== projectId) return p;
+          const nextPaused = typeof paused === 'boolean' ? paused : p.paused;
+          const nextEco = typeof ecoMode === 'boolean' ? ecoMode : p.ecoMode;
+          return {
+            ...p,
+            paused: nextPaused,
+            status: nextPaused ? 'paused' : 'running',
+            ecoMode: nextEco,
+          };
+        });
+      }
+
+      if (typeof dailyTokenBudget === 'number' && dailyTokenBudget >= 50000) {
+        state.dailyTokenBudget = dailyTokenBudget;
+      }
+
+      state.updatedAt = new Date().toISOString();
+      fs.writeFileSync(TOKEN_CONTROL_FILE, JSON.stringify(state, null, 2), 'utf-8');
+      res.json(state);
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to update token control state' });
+    }
+  });
+
+  app.get(['/tokens', '/token-dashboard'], (_req, res) => {
+    const dashboardFile = path.join(__dirname, 'docs', 'index.html');
+    if (fs.existsSync(dashboardFile)) {
+      return res.sendFile(dashboardFile);
+    }
+    res.status(404).send('Token Control Center HTML not found');
+  });
+
   app.get('/api/workspace', (_req, res) => {
     try {
       if (fs.existsSync(WORKSPACE_FILE)) {

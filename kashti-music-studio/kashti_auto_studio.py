@@ -838,7 +838,40 @@ def upload_to_youtube(
     return video_id
 
 
-def run_zero_touch_weekly_pipeline(week_num: int = 0, publish_at_iso: str = "", enable_veo: bool = True) -> Path:
+def _check_token_control_guard() -> tuple[bool, bool]:
+    """Reads ../data/token-control.json and returns (is_paused, eco_mode)."""
+    ctrl_file = BASE_DIR.parent / "data" / "token-control.json"
+    if not ctrl_file.exists():
+        return False, False
+    try:
+        data = json.loads(ctrl_file.read_text(encoding="utf-8"))
+        global_eco = bool(data.get("globalEcoMode", False))
+        for proj in data.get("projects", []):
+            if proj.get("id") == "kashti-music-studio":
+                return bool(proj.get("paused", False)), bool(proj.get("ecoMode", global_eco))
+        return False, global_eco
+    except Exception:
+        return False, False
+
+
+def run_zero_touch_weekly_pipeline(
+    week_num: int = 0,
+    publish_at_iso: str = "",
+    enable_veo: bool = True,
+    force_run: bool = False,
+) -> Path | None:
+    is_paused, eco_mode = _check_token_control_guard()
+    if is_paused and not force_run:
+        print("=======================================================================")
+        print("⏸️ [TOKEN GUARD] Kashti Music Studio is PAUSED in Token Control Center.")
+        print("   0 Gemini / Veo / Lyria tokens burned. Resume from /tokens or pass --force.")
+        print("=======================================================================")
+        return None
+
+    if eco_mode and enable_veo:
+        print("🌿 [TOKEN GUARD] Eco Mode active: skipping paid Veo 3.1 video API calls (using clips/ or Fast-Cut keyframes).")
+        enable_veo = False
+
     api_key = os.environ.get("GEMINI_API_KEY", "")
     with open(CALENDAR_FILE, "r", encoding="utf-8") as f:
         cal = json.load(f)
@@ -866,7 +899,7 @@ def run_zero_touch_weekly_pipeline(week_num: int = 0, publish_at_iso: str = "", 
         ep_cfg = json.load(f)
 
     auto_generate_visuals_via_gemini(ep_cfg, api_key, enable_veo=enable_veo)
-    final_mp4 = stitch_episode_video(ep_json, api_key=api_key)
+    final_mp4 = stitch_episode_video(ep_json, api_key="" if eco_mode else api_key)
     video_id = upload_to_youtube(final_mp4, ep_json, BASE_DIR / "client_secrets.json", publish_at_iso)
     if video_id:
         target_week["status"] = "published"
@@ -885,13 +918,19 @@ def main() -> None:
     parser.add_argument("--client-secrets", default=str(BASE_DIR / "client_secrets.json"))
     parser.add_argument("--publish-at", default="")
     parser.add_argument("--skip-veo", action="store_true", help="Skip Veo 3.1 API video generation")
+    parser.add_argument("--force", action="store_true", help="Run even if paused in Token Control Center")
     args = parser.parse_args()
 
     ep_path = Path(args.episode)
     api_key = os.environ.get("GEMINI_API_KEY", "")
 
     if args.mode in ("zero-touch", "weekly-auto"):
-        run_zero_touch_weekly_pipeline(week_num=args.week, publish_at_iso=args.publish_at, enable_veo=not args.skip_veo)
+        run_zero_touch_weekly_pipeline(
+            week_num=args.week,
+            publish_at_iso=args.publish_at,
+            enable_veo=not args.skip_veo,
+            force_run=args.force,
+        )
     elif args.mode == "preview":
         stitch_episode_video(ep_path, preview_blocks=4, block_duration_override=6, api_key=api_key)
     elif args.mode == "stitch":
