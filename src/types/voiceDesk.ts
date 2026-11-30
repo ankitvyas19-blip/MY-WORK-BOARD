@@ -29,11 +29,13 @@ export interface VoiceDecisionPayload {
 
 export interface VoiceCallRecord {
   callId: string;
+  campaignId?: string;
+  contactId?: string;
   boardObjectId?: string;
   taskTitle: string;
   recipientName: string;
   recipientPhone: string;
-  transport: 'browser_simulator' | 'vultr_cloud_telephony' | 'sim7600_gateway';
+  transport: 'browser_simulator' | 'vultr_cloud_telephony' | 'twilio_cloud' | 'sim7600_gateway';
   decision: VoiceCallDecision;
   summaryForOwner: string;
   committedEta?: string;
@@ -43,6 +45,42 @@ export interface VoiceCallRecord {
   startedAt: number;
   endedAt?: number;
   turns: VoiceTurnMessage[];
+}
+
+export type CampaignContactStatus =
+  | 'queued'
+  | 'calling'
+  | 'confirmed'
+  | 'followup_scheduled'
+  | 'blocked'
+  | 'opted_out'
+  | 'max_attempts_reached';
+
+export interface CampaignContact {
+  id: string;
+  name: string;
+  phone: string;
+  status: CampaignContactStatus;
+  attempts: number;
+  lastCalledAt?: number;
+  nextFollowupAt?: number;
+  lastReply?: string;
+  summaryNote?: string;
+  confirmedAt?: number;
+}
+
+export interface VoiceCampaign {
+  id: string;
+  taskTitle: string;
+  ownerName: string;
+  boardObjectId?: string;
+  intervalMinutes: number;
+  maxAttempts: number;
+  status: 'active' | 'paused' | 'completed';
+  cloudProvider: 'auto' | 'bolna_india' | 'twilio_cloud' | 'simulator';
+  createdAt: number;
+  updatedAt: number;
+  contacts: CampaignContact[];
 }
 
 export interface ScheduledFollowupItem {
