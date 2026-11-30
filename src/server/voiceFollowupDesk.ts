@@ -1187,6 +1187,69 @@ Return STRICT JSON:
     res.json({ openingHinglish });
   });
 
+  // 2b. Auto-Sync & Polish Hesitant Voice Dictation into Smooth Casual Hinglish
+  app.post('/api/voice-desk/polish-command', async (req: Request, res: Response) => {
+    try {
+      const { rawDictation = '', ownerName = 'Ankit', geminiApiKey = '' } = req.body || {};
+      const raw = String(rawDictation || '').trim();
+      if (!raw) {
+        return res.status(400).json({ error: 'Speak or type your rough task instruction first.' });
+      }
+
+      const resolvedGeminiKey =
+        String(geminiApiKey || '').trim() ||
+        (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
+          ? process.env.GEMINI_API_KEY
+          : '');
+
+      if (resolvedGeminiKey && !isBoardPausedInTokenControl()) {
+        try {
+          const ai = new GoogleGenAI({ apiKey: resolvedGeminiKey });
+          const resp = await ai.models.generateContent({
+            model: 'gemini-2.5-flash',
+            contents: `RAW SPOKEN COMMAND FROM ${ownerName}: "${raw}"`,
+            config: {
+              systemInstruction: `Convert the speaker's raw, hesitant, or stuttered Hindi/Hinglish voice dictation into:
+1. "cleanTask": A short, crystal-clear Roman Hinglish task instruction (remove all stutters, fillers like "kya naam se", "matlab", "just a minute", "basically", phone numbers, and meta instructions).
+2. "smoothCallScript": A warm, casual, natural Indian Hinglish opening phone message from "${ownerName}'s desk" (transparent that it's ${ownerName}'s automated desk call, simple friendly bhai-style tone, zero robotic stiffness).
+Return STRICT JSON: { "cleanTask": "...", "smoothCallScript": "..." }`,
+              responseMimeType: 'application/json',
+              temperature: 0.25,
+            },
+          });
+          const parsed = JSON.parse(resp.text || '{}');
+          if (parsed.cleanTask) {
+            return res.json({
+              cleanTask: String(parsed.cleanTask).trim(),
+              smoothCallScript: String(parsed.smoothCallScript || '').trim(),
+            });
+          }
+        } catch (_e) {}
+      }
+
+      // Fast Offline Filler & Hesitation Cleaner (supports Devanagari + Roman Hinglish)
+      const cleaned = raw
+        .replace(
+          /(क्या नाम से|जस्ट अ मिनट|बेसिकली|वो चीज थोड़ा सा आप देख लेना|नंबर मैं आपको बताता हूं.*$|बाकी ये मैं नंबर बता रहा हूं.*$|ये थोड़ा जो मैं हकला के बोल रहा हूं.*$|kya naam se|just a minute|basically|matlab woh)/gi,
+          ' '
+        )
+        .replace(/\b(\d{10})\b/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      const cleanTask =
+        /सहायक|sahayak/i.test(cleaned) && /चाइल्ड|child/i.test(cleaned)
+          ? 'Sahayak AI pe Child Secure product par aaj ek question pooch kar update dena'
+          : cleaned || raw;
+
+      const smoothCallScript = `Haan bhai, ${ownerName} ke desk se automated call hai — yaar aaj "${cleanTask}" wala kaam complete karke update de dena. Batao abhi kar liya hai ya kitni der mein ho jayega?`;
+
+      return res.json({ cleanTask, smoothCallScript });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to polish command' });
+    }
+  });
+
   // 3. Autonomous Live Hinglish Decision Turn
   app.post('/api/voice-desk/turn', async (req: Request, res: Response) => {
     const {

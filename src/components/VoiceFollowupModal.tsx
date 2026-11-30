@@ -168,7 +168,7 @@ export const VoiceFollowupModal: React.FC<VoiceFollowupModalProps> = ({
     () => localStorage.getItem('mwb_voice_owner') || 'Ankit'
   );
   const [ownerMobile, setOwnerMobile] = useState(
-    () => localStorage.getItem('mwb_owner_mobile') || '+91 8559872692'
+    () => localStorage.getItem('mwb_owner_mobile') || '+91 98XXXXXXXX'
   );
   const [elevenLabsKey, setElevenLabsKey] = useState(
     () => localStorage.getItem('mwb_eleven_key') || ''
@@ -223,8 +223,9 @@ export const VoiceFollowupModal: React.FC<VoiceFollowupModalProps> = ({
 
   const [selectedObjectId, setSelectedObjectId] = useState<string>('');
   const [campaignTask, setCampaignTask] = useState<string>(
-    'Naya module test karke confirmation do'
+    'Sahayak AI pe Child Secure product par aaj ek question pooch kar update dena'
   );
+  const [isPolishingTask, setIsPolishingTask] = useState(false);
   const [contactsText, setContactsText] = useState<string>(DEFAULT_10_CONTACTS);
   const [intervalMinutes, setIntervalMinutes] = useState<number>(60);
   const [maxAttempts, setMaxAttempts] = useState<number>(6);
@@ -1046,14 +1047,47 @@ export const VoiceFollowupModal: React.FC<VoiceFollowupModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    2. Kya Task / Test Karwana Hai? (Hinglish)
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="text-xs font-semibold text-slate-700">
+                      2. Kya Task / Test Karwana Hai? (Hinglish)
+                    </label>
+                    <button
+                      type="button"
+                      disabled={isPolishingTask}
+                      onClick={async () => {
+                        setIsPolishingTask(true);
+                        try {
+                          const resp = await fetch('/api/voice-desk/polish-command', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              rawDictation: campaignTask,
+                              ownerName,
+                              geminiApiKey: geminiApiKey.trim(),
+                            }),
+                          });
+                          const data = await resp.json();
+                          if (resp.ok && data.cleanTask) {
+                            setCampaignTask(data.cleanTask);
+                            if (data.smoothCallScript) {
+                              setLastSpokenPreview(data.smoothCallScript);
+                              speakHinglishText(data.smoothCallScript);
+                            }
+                          }
+                        } catch (_e) {}
+                        setIsPolishingTask(false);
+                      }}
+                      className="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                      title="Removes stutters/hesitations ('kya naam se...') and creates a smooth casual Hinglish call line"
+                    >
+                      {isPolishingTask ? 'Syncing...' : 'Auto-Smooth Hesitation'}
+                    </button>
+                  </div>
                   <input
                     type="text"
                     value={campaignTask}
                     onChange={(e) => setCampaignTask(e.target.value)}
-                    placeholder="e.g. Naya trading radar test karke confirmation do"
+                    placeholder="Paste rough Hindi/Hinglish dictation & click Auto-Smooth..."
                     className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
                   />
                 </div>
