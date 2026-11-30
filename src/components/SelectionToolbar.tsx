@@ -14,6 +14,7 @@ import {
   ArrowRight,
   ArrowLeftRight,
   Minus,
+  PhoneCall,
 } from 'lucide-react';
 import {
   AttachmentObject,
@@ -43,6 +44,7 @@ interface SelectionToolbarProps {
   onDuplicate: () => void;
   onDelete: () => void;
   onReviewAttachment?: (attachment: AttachmentObject) => void;
+  onOpenVoiceFollowup?: (stickyId: string) => void;
 }
 
 const COLOR_KEYS: BoardColorKey[] = [
@@ -71,6 +73,7 @@ export const SelectionToolbar: React.FC<SelectionToolbarProps> = ({
   onDuplicate,
   onDelete,
   onReviewAttachment,
+  onOpenVoiceFollowup,
 }) => {
   if (selectedObjects.length === 0) return null;
 
@@ -307,20 +310,34 @@ export const SelectionToolbar: React.FC<SelectionToolbarProps> = ({
         </div>
       )}
 
-      {/* Sticky Note Dot Vote */}
+      {/* Sticky Note Dot Vote & Voice Call Follow-Up */}
       {singleSticky && (
-        <button
-          type="button"
-          onClick={() => onToggleVote(singleSticky.id)}
-          className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
-            singleSticky.votes.includes(currentUserId)
-              ? 'bg-indigo-600 border-indigo-600 text-white'
-              : 'border-slate-200 text-slate-700 hover:bg-slate-100'
-          }`}
-        >
-          <ThumbsUp className="w-3.5 h-3.5" />
-          <span className="font-mono tabular-nums">+1 Vote ({singleSticky.votes.length})</span>
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onToggleVote(singleSticky.id)}
+            className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+              singleSticky.votes.includes(currentUserId)
+                ? 'bg-indigo-600 border-indigo-600 text-white'
+                : 'border-slate-200 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <ThumbsUp className="w-3.5 h-3.5" />
+            <span className="font-mono tabular-nums">+1 Vote ({singleSticky.votes.length})</span>
+          </button>
+          {onOpenVoiceFollowup && (
+            <button
+              id="sticky-voice-followup-btn"
+              type="button"
+              onClick={() => onOpenVoiceFollowup(singleSticky.id)}
+              title="Launch Hinglish Voice Follow-Up Call for this Sticky Note"
+              className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md bg-emerald-600 hover:bg-emerald-700 text-white transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <PhoneCall className="w-3.5 h-3.5" />
+              <span>Call Follow-Up</span>
+            </button>
+          )}
+        </div>
       )}
 
       {/* Z-Index & Actions */}

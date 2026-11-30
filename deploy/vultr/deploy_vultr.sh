@@ -138,7 +138,15 @@ ${SUDO} cp "${APP_DIR}/deploy/vultr/kashti-studio.timer" "/etc/systemd/system/ka
 ${SUDO} systemctl daemon-reload
 ${SUDO} systemctl enable --now my-work-board.service
 ${SUDO} systemctl restart my-work-board.service
-${SUDO} systemctl enable --now kashti-studio.timer
+
+# Respect data/token-control.json pause state for kashti-music-studio (AGENTS.md Rule #3)
+KASHTI_PAUSED="$(node -e "try{const d=require('${APP_DIR}/data/token-control.json');const p=(d.projects||[]).find(x=>x.id==='kashti-music-studio');console.log(p&&p.paused?'true':'false')}catch(e){console.log('false')}" 2>/dev/null || echo "false")"
+if [ "${KASHTI_PAUSED}" = "true" ]; then
+  echo "  -> kashti-music-studio is PAUSED in token-control.json; keeping kashti-studio.timer stopped."
+  ${SUDO} systemctl disable --now kashti-studio.timer 2>/dev/null || true
+else
+  ${SUDO} systemctl enable --now kashti-studio.timer
+fi
 
 # Open ONLY APP_PORT in UFW if active (never resets UFW or touches 8081/8082)
 if command -v ufw >/dev/null 2>&1; then

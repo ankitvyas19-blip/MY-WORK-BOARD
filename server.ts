@@ -13,6 +13,7 @@ import {
   RoomTimerState,
 } from './src/types/board';
 import { JAM_TEMPLATES } from './src/data/templates';
+import { registerVoiceFollowupRoutes } from './src/server/voiceFollowupDesk';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -838,6 +839,9 @@ async function startServer() {
       res.status(401).json({ success: false, error: 'Invalid Login ID or Password' });
     }
   });
+
+  // Register Hinglish Voice Follow-Up Desk & Local SIM7600G-H Gateway Routes
+  registerVoiceFollowupRoutes(app, DATA_DIR, readTokenControlState);
 
   const httpServer = createServer(app);
 

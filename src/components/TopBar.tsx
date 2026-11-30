@@ -26,6 +26,7 @@ import {
   SlidersHorizontal,
   Home,
   Save,
+  PhoneCall,
 } from 'lucide-react';
 import {
   BoardProject,
@@ -89,6 +90,7 @@ export interface TopBarProps {
   onImportWorkspaceBackup?: (file: File) => void;
   onSaveWorkspaceNow?: () => void;
   onGoToHomePage?: () => void;
+  onOpenVoiceDesk?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -138,6 +140,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onImportWorkspaceBackup,
   onSaveWorkspaceNow,
   onGoToHomePage,
+  onOpenVoiceDesk,
 }) => {
   const restoreFileInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -970,6 +973,18 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             Activity
           </button>
+          {onOpenVoiceDesk && (
+            <button
+              id="topbar-voice-desk-btn"
+              type="button"
+              onClick={onOpenVoiceDesk}
+              title="Open Hinglish Voice Follow-Up Desk"
+              className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
+            >
+              <PhoneCall className="w-3.5 h-3.5" />
+              <span>Voice Desk</span>
+            </button>
+          )}
         </div>
 
         {/* Compact View Dropdown (< xl) */}
@@ -991,6 +1006,19 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           {toolsMenuOpen && (
             <div className="fixed right-2 top-15 sm:absolute sm:right-0 sm:top-full sm:mt-1.5 w-56 bg-white rounded-xl shadow-2xl border border-slate-200 py-1.5 z-[100]">
+              {onOpenVoiceDesk && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenVoiceDesk();
+                    setToolsMenuOpen(false);
+                  }}
+                  className="w-full px-3 py-2 text-left text-xs font-semibold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2 cursor-pointer transition-colors"
+                >
+                  <PhoneCall className="w-3.5 h-3.5" />
+                  <span>Hinglish Voice Follow-Up Desk</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleGoHome}

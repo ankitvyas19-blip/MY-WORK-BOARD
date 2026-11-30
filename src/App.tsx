@@ -85,6 +85,7 @@ import { FilePreviewModal } from './components/FilePreviewModal';
 import { DriveBackupModal } from './components/DriveBackupModal';
 import { ConfirmationDialog } from './components/ConfirmationDialog';
 import { LoginGate } from './components/LoginGate';
+import { VoiceFollowupModal } from './components/VoiceFollowupModal';
 import {
   googleSignIn,
   initAuth,
@@ -729,6 +730,8 @@ export default function App() {
   const [activityDrawerOpen, setActivityDrawerOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [splitPeerOpen, setSplitPeerOpen] = useState(false);
+  const [voiceDeskOpen, setVoiceDeskOpen] = useState(false);
+  const [voiceDeskStickyId, setVoiceDeskStickyId] = useState<string | null>(null);
 
   // Google Drive & Attachment Features
   const [isDriveSignedIn, setIsDriveSignedIn] = useState(false);
@@ -4140,6 +4143,11 @@ export default function App() {
         onImportWorkspaceBackup={handleImportWorkspaceBackup}
         onSaveWorkspaceNow={handleSaveWorkspaceNow}
         onGoToHomePage={handleGoToHomePage}
+        onOpenVoiceDesk={() => {
+          const selSticky = selectedObjects.find((o) => o.type === 'sticky');
+          setVoiceDeskStickyId(selSticky ? selSticky.id : null);
+          setVoiceDeskOpen(true);
+        }}
         onLockWorkspace={() => {
           localStorage.removeItem('cj_auth_token');
           sessionStorage.removeItem('cj_auth_token');
@@ -4288,6 +4296,10 @@ export default function App() {
         onDuplicate={duplicateSelectedObjects}
         onDelete={() => requestDeleteObjects()}
         onReviewAttachment={(att) => setPreviewAttachment(att)}
+        onOpenVoiceFollowup={(stickyId) => {
+          setVoiceDeskStickyId(stickyId);
+          setVoiceDeskOpen(true);
+        }}
       />
 
       {/* Following Peer Banner */}
@@ -5819,6 +5831,26 @@ export default function App() {
         onSignOut={handleGoogleLogout}
         onSyncFromCloudNow={handleSyncFromCloudNow}
         onExportWorkspaceBackup={handleExportWorkspaceBackup}
+      />
+
+      {/* Hinglish Voice Follow-Up Desk & SIM7600 Gateway Modal */}
+      <VoiceFollowupModal
+        isOpen={voiceDeskOpen}
+        onClose={() => setVoiceDeskOpen(false)}
+        boardObjects={objects}
+        initialBoardObjectId={voiceDeskStickyId}
+        onApplyOutcomeToSticky={(objectId, newColor, statusLineToAppend) => {
+          const existing = objectsMap.get(objectId);
+          if (!existing || existing.type !== 'sticky') return;
+          pushUndoSnapshot(objects);
+          const updatedSticky: StickyNoteObject = {
+            ...existing,
+            color: newColor,
+            text: `${existing.text.trim()}\n\n${statusLineToAppend}`,
+            updatedAt: Date.now(),
+          };
+          updateBoardObject(updatedSticky, true);
+        }}
       />
 
       {/* Destructive Operation User Confirmation Dialog (MANDATORY for Workspace APIs) */}
