@@ -22,6 +22,21 @@ interface CampaignStoreData {
   campaigns: VoiceCampaign[];
 }
 
+interface SavedVoiceConfig {
+  ownerName?: string;
+  ownerMobile?: string;
+  geminiApiKey?: string;
+  elevenLabsApiKey?: string;
+  elevenLabsVoiceId?: string;
+  sarvamApiKey?: string;
+  bolnaApiKey?: string;
+  bolnaAgentId?: string;
+  twilioAccountSid?: string;
+  twilioAuthToken?: string;
+  twilioFromNumber?: string;
+  ownerWebhookUrl?: string;
+}
+
 interface SimBridgeClient {
   id: string;
   deviceModel: string;
@@ -31,8 +46,9 @@ interface SimBridgeClient {
   res: Response;
 }
 
-interface CachedTtsClip {
+interface CachedAudioClip {
   buffer: Buffer;
+  contentType: string;
   expiresAt: number;
 }
 
@@ -57,6 +73,28 @@ function normalizeIndianPhone(rawPhone: string): string {
   return `+${justNums}`;
 }
 
+/**
+ * Wraps raw 24kHz 16-bit mono PCM bytes from Gemini TTS into a standard 44-byte RIFF WAV buffer.
+ */
+function wrapPcm24kMonoToWav(pcmBuffer: Buffer): Buffer {
+  const header = Buffer.alloc(44);
+  const dataLen = pcmBuffer.length;
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + dataLen, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16); // Subchunk1Size (PCM)
+  header.writeUInt16LE(1, 20); // AudioFormat = 1 (PCM)
+  header.writeUInt16LE(1, 22); // NumChannels = 1 (Mono)
+  header.writeUInt32LE(24000, 24); // SampleRate = 24000 Hz
+  header.writeUInt32LE(48000, 28); // ByteRate = 24000 * 1 * 2
+  header.writeUInt16LE(2, 32); // BlockAlign = 2
+  header.writeUInt16LE(16, 34); // BitsPerSample = 16
+  header.write('data', 36);
+  header.writeUInt32LE(dataLen, 40);
+  return Buffer.concat([header, pcmBuffer]);
+}
+
 function getIstTimeInfo(): { withinHours: boolean; formatted: string; dateKey: string } {
   const now = new Date();
   const utcMs = now.getTime() + now.getTimezoneOffset() * 60000;
@@ -73,6 +111,10 @@ function getIstTimeInfo(): { withinHours: boolean; formatted: string; dateKey: s
   };
 }
 
+/**
+ * Natural Spoken Hinglish (Devanagari Hindi + English tech terms + conversational pauses)
+ * so neural TTS (ElevenLabs / Sarvam / Gemini TTS) pronounces Hindi with 100% authentic Indian cadence.
+ */
 export function buildExecutiveOpeningHinglish(
   ownerName: string,
   recipientName: string,
@@ -80,21 +122,21 @@ export function buildExecutiveOpeningHinglish(
   attemptNumber = 1,
   intervalMinutes = 60
 ): string {
-  const cleanRecipient = recipientName.trim() || 'bhai';
+  const cleanRecipient = recipientName.trim() || 'भाई';
   const cleanOwner = ownerName.trim() || 'Ankit';
-  const cleanTask = taskTitle.trim().replace(/\s+/g, ' ').slice(0, 110) || 'pending task';
+  const cleanTask = taskTitle.trim().replace(/\s+/g, ' ').slice(0, 130) || 'pending task';
   const intervalLabel =
-    intervalMinutes === 60 ? '1 ghante' : `${intervalMinutes} minute`;
+    intervalMinutes === 60 ? 'एक घंटे' : `${intervalMinutes} मिनट`;
 
   if (attemptNumber >= 2) {
-    return `Haan ${cleanRecipient}, ${cleanOwner} ke desk se automated follow-up call (Round ${attemptNumber}) hai — "${cleanTask}" wala kaam kar liya kya? Agar complete ho gaya hai toh haan confirm kar do taaki aapka naam Done mark ho jaye, warna main ${intervalLabel} baad wapas check karunga.`;
+    return `अरे हाँ ${cleanRecipient}, ${cleanOwner} के ऑफिस डेस्क से फॉलो-अप कॉल था... यार वो ${cleanTask} — ये वाला काम हो गया क्या? अगर कर लिया है तो बस हाँ बोल दो ताकि लिस्ट में Done कर दूँ, वरना ${intervalLabel} बाद एक बार फिर पूछ लूँगा।`;
   }
 
-  return `Haan ${cleanRecipient}, ${cleanOwner} ke desk se automated follow-up call hai — aapko "${cleanTask}" complete karke confirmation dena hai. Batao yeh kar liya hai ya abhi kitni der lagegi? Jab tak confirm nahi hoga system har ${intervalLabel} mein follow-up leta rahega.`;
+  return `अरे हाँ ${cleanRecipient}, ${cleanOwner} के ऑफिस डेस्क से कॉल था... सुनो यार, आज ना — ${cleanTask}... ये एक बार करके अपडेट कन्फर्म कर देना यार। अभी कर लोगे या थोड़ा टाइम लगेगा?`;
 }
 
 /**
- * Zero-latency Hinglish intent & decision classifier (Hindi + English + Roman Hinglish).
+ * Zero-latency Hinglish intent & decision classifier with natural Devanagari + English spoken replies.
  */
 function evaluateOfflineHinglishDecision(
   userUtterance: string,
@@ -106,8 +148,8 @@ function evaluateOfflineHinglishDecision(
 ): VoiceDecisionPayload {
   const raw = userUtterance.trim();
   const lower = raw.toLowerCase();
-  const name = recipientName.trim() || 'bhai';
-  const intervalLabel = intervalMinutes === 60 ? '1 ghante' : `${intervalMinutes} minute`;
+  const name = recipientName.trim() || 'भाई';
+  const intervalLabel = intervalMinutes === 60 ? 'एक घंटे' : `${intervalMinutes} मिनट`;
 
   // 0. Opt-out / Stop calling check (TRAI compliance)
   if (
@@ -117,7 +159,7 @@ function evaluateOfflineHinglishDecision(
     /(कॉल मत करो|मत करना)/.test(raw)
   ) {
     return {
-      replyHinglish: `Theek hai ${name}, maine aapka number follow-up list se pause kar diya hai aur ${ownerName} ko inform kar diya hai.`,
+      replyHinglish: `अच्छा ठीक है ${name}, मैंने आपका नंबर फॉलो-अप लिस्ट से हटा दिया है और ${ownerName} को बता दिया है।`,
       decision: 'blocked',
       blockerReason: 'Recipient requested to stop automated follow-up calls',
       summaryForOwner: `${name} asked to stop automated calls ("${raw}"). Paused follow-ups.`,
@@ -127,13 +169,15 @@ function evaluateOfflineHinglishDecision(
     };
   }
 
-  // 1. Transparency check if recipient asks "are you real Ankit or AI?"
+  // 1. Transparency check if recipient asks "are you real Ankit or AI?" (ignore product names like "Sahayak AI")
   if (
-    /\b(real|asli|ai\b|bot\b|robot|automated|assistant|kaun bol|ankit bol rahe)\b/i.test(lower) ||
-    /(असली|कौन बोल|अंकित बोल)/.test(raw)
+    /\b(asli ankit|real ankit|are you ai|you are ai|ai bol|ai call|ai hai kya|bot\b|robot|kaun bol|ankit bol rahe|automated call hai)\b/i.test(
+      lower
+    ) ||
+    /(असली अंकित|कौन बोल|अंकित बोल रहे|एआई बोल)/.test(raw)
   ) {
     return {
-      replyHinglish: `Main ${ownerName} ka automated voice desk bol raha hoon ${ownerName} ki voice mein, aur aapka confirmation seedha unke live cloud board pe update ho raha hai. Agar live ${ownerName} se baat karni hai toh batao connect kar deta hoon, warna "${taskTitle}" kar liya kya woh confirm kar do.`,
+      replyHinglish: `अरे ${name}, मैं ${ownerName} के ऑफिस का automated voice desk बोल रहा हूँ उनकी आवाज़ में, और जो बोलोगे सीधा उनके लाइव बोर्ड पे अपडेट हो रहा है... अगर खुद ${ownerName} से अभी बात करनी है तो बताओ लाइन पे ले लेता हूँ, वरना बता दो वो काम हो गया क्या?`,
       decision: 'in_progress',
       summaryForOwner: `${name} verified caller identity; clarified automated desk & asked for confirmation.`,
       shouldEndCall: false,
@@ -150,7 +194,7 @@ function evaluateOfflineHinglishDecision(
     /(अंकित से बात|बात कराओ|कनेक्ट करो)/.test(raw)
   ) {
     return {
-      replyHinglish: `Theek hai ${name}, ruko main abhi turant ${ownerName} ko alert bhej kar live connect kar raha hoon.`,
+      replyHinglish: `चलो ठीक है ${name}, एक सेकंड रुको... मैं अभी तुरंत ${ownerName} को लाइव लाइन पे कनेक्ट कर रहा हूँ।`,
       decision: 'escalated_to_owner',
       summaryForOwner: `${name} requested direct live conversation with ${ownerName} regarding "${taskTitle}".`,
       shouldEndCall: true,
@@ -159,7 +203,22 @@ function evaluateOfflineHinglishDecision(
     };
   }
 
-  // 3. Completed / Confirmed detection (Careful not to match "abhi nahi kiya / nahi hua")
+  // 3. Question about what to ask/do on Sahayak AI
+  if (
+    /\b(kya poochna|kya puchna|kaunsa question|kaisa question|kya karna hai)\b/i.test(lower) ||
+    /(क्या पूछना|कौन सा सवाल|क्या करना है)/.test(raw)
+  ) {
+    return {
+      replyHinglish: `अरे बहुत सिंपल है यार — उसपे बस कोई भी एक नॉर्मल सवाल पूछ के देख लेना कि जवाब सही आ रहा है या नहीं, और टेस्ट करके बता देना। अभी देख लोगे क्या?`,
+      decision: 'in_progress',
+      summaryForOwner: `Clarified task details for ${name}.`,
+      shouldEndCall: false,
+      shouldTransferToOwner: false,
+      engineUsed: 'offline-hinglish-rules',
+    };
+  }
+
+  // 4. Completed / Confirmed detection
   const hasNegation =
     /\b(nahi|nhi|naa|not yet|abhi nahi|baaki hai|pending hai|nahi hua|nhi hua|nahi kiya|nhi kiya)\b/i.test(
       lower
@@ -167,22 +226,25 @@ function evaluateOfflineHinglishDecision(
 
   const isDone =
     !hasNegation &&
-    (/\b(kar liya|kr liya|ho gaya|ho gya|kar diya|kr diya|bhej diya|send kar diya|sent|completed|complete ho|done|finish|confirm hai|haan kar liya|test kar liya|upload kar diya|mail kar diya|dal diya|daal diya)\b/i.test(
+    (/\b(kar liya|kr liya|ho gaya|ho gya|kar diya|kr diya|pooch liya|puch liya|bhej diya|send kar diya|sent|completed|complete ho|done|finish|confirm hai|haan kar liya|test kar liya|upload kar diya|mail kar diya|dal diya|daal diya)\b/i.test(
       lower
     ) ||
-      /(कर लिया|हो गया|कर दिया|भेज दिया|कंप्लीट|कन्फर्म)/.test(raw));
+      /(कर लिया|पूछ लिया|हो गया|कर दिया|भेज दिया|कंप्लीट|कन्फर्म)/.test(raw));
 
   const channelMatch = lower.match(
     /\b(whatsapp|mail|email|drive|google drive|portal|slack|telegram|sheet|screenshot)\b/i
   );
   const previousAskedProof = priorTurns.some(
-    (t) => t.speaker === 'agent' && /whatsapp pe bheja|kispe share kiya|confirm hai na/i.test(t.text)
+    (t) => t.speaker === 'agent' && /Done कर|कन्फर्म/i.test(t.text)
   );
 
-  if (isDone || (!hasNegation && previousAskedProof && (channelMatch || /\b(haan|yes|ji|done)\b/i.test(lower)))) {
+  if (
+    isDone ||
+    (!hasNegation && previousAskedProof && (channelMatch || /\b(haan|yes|ji|done)\b/i.test(lower)))
+  ) {
     const channel = channelMatch ? channelMatch[1] : 'confirmed on call';
     return {
-      replyHinglish: `Bahut badhiya ${name}, thank you! Maine "${taskTitle}" ko ${ownerName} ke cloud board pe Confirmed mark kar diya hai — ab aapko dobara follow-up call nahi aayega. Have a great day!`,
+      replyHinglish: `अरे वाह, बहुत बढ़िया यार ${name}! मैंने ${ownerName} के लाइव बोर्ड पे Done मार्क कर दिया है — अब दोबारा फॉलो-अप कॉल नहीं आएगा। चलो थैंक यू भाई!`,
       decision: 'completed',
       proofChannel: channel,
       summaryForOwner: `CONFIRMED by ${name} ("${raw}"). Follow-up loop completed.`,
@@ -192,7 +254,7 @@ function evaluateOfflineHinglishDecision(
     };
   }
 
-  // 4. Busy / Meeting / Driving -> Schedule next hourly follow-up automatically
+  // 5. Busy / Meeting / Driving -> Schedule next hourly follow-up automatically
   if (
     /\b(meeting|driving|drive kar|busy|baad mein|baad me|free hokar|call back|callback|traffic)\b/i.test(
       lower
@@ -200,7 +262,7 @@ function evaluateOfflineHinglishDecision(
     /(मीटिंग|व्यस्त|बाद में|गाड़ी चला)/.test(raw)
   ) {
     return {
-      replyHinglish: `Koi baat nahi ${name}, abhi disturb nahi karunga. Main theek ${intervalLabel} baad wapas call karke check kar lunga ki "${taskTitle}" hua ya nahi. Take care!`,
+      replyHinglish: `अरे कोई बात नहीं ${name}, अभी आराम से मीटिंग निपटा लो... मैं ${intervalLabel} बाद एक बार फिर कॉल करके पूछ लूँगा। चलो टेक केयर भाई!`,
       decision: 'rescheduled',
       committedEta: `${intervalLabel} baad`,
       summaryForOwner: `${name} is busy ("${raw}"). Queued automatic follow-up in ${intervalLabel}.`,
@@ -210,7 +272,7 @@ function evaluateOfflineHinglishDecision(
     };
   }
 
-  // 5. Blocked / Waiting on Ankit or Missing Input
+  // 6. Blocked / Stuck
   if (
     /\b(stuck|ruk gaya|ruka hua|otp|password|login|access|file nahi|link nahi|approval|error aa|crash)\b/i.test(
       lower
@@ -218,7 +280,7 @@ function evaluateOfflineHinglishDecision(
     /(अटका|ओटीपी|फाइल नहीं|एरर)/.test(raw)
   ) {
     return {
-      replyHinglish: `Achha samajh gaya ${name} — yeh issue maine red flag ke saath abhi turant ${ownerName} ko bhej diya hai ("${raw}"). Woh check karke revert karenge!`,
+      replyHinglish: `अच्छा समझ गया ${name}... रुको मैं अभी तुरंत ${ownerName} को मैसेज डाल देता हूँ कि ये चीज़ अटकी हुई है, वो देख लेंगे। चलो थैंक यू यार!`,
       decision: 'blocked',
       blockerReason: raw,
       summaryForOwner: `BLOCKED: ${name} reported blocker on "${taskTitle}": "${raw}".`,
@@ -228,20 +290,20 @@ function evaluateOfflineHinglishDecision(
     };
   }
 
-  // 6. Not done yet / Still working / Gives ETA -> Keep in Hourly Follow-up Loop!
+  // 7. Not done yet / Still working / Gives ETA -> Keep in Hourly Follow-up Loop!
   const etaRegex =
     /((?:aaj\s+|kal\s+)?(?:shaam\s+|subah\s+|dopahar\s+|raat\s+)?\d{1,2}\s*(?::\d{2})?\s*(?:baje|pm|am)|\d+\s*(?:ghante|hour|hours|min|minute|minutes)\s*(?:mein|me|tak)?|aaj shaam|shaam tak|evening tak|thodi der|aadhe ghante)/i;
   const etaMatch = raw.match(etaRegex);
   if (
     hasNegation ||
     etaMatch ||
-    /\b(kar raha|kr raha|kar dunga|kr dunga|ho jayega|chal raha|testing chal|abhi karta)\b/i.test(
+    /\b(kar raha|kr raha|kar dunga|kr dunga|kar lunga|poochta|puchta|ho jayega|chal raha|testing chal|abhi karta)\b/i.test(
       lower
     )
   ) {
     const etaText = etaMatch ? etaMatch[0] : `${intervalLabel}`;
     return {
-      replyHinglish: `Theek hai ${name}, maine note kar liya (${etaText}). Aap complete kar lo — main ${intervalLabel} baad wapas call karke confirm karunga ki "${taskTitle}" poora hua ya nahi!`,
+      replyHinglish: `चलो बढ़िया ${name}, आप आराम से एक बार करके देख लो... मैं ठीक ${intervalLabel} बाद वापस कॉल करके कन्फर्म कर लूँगा कि हो गया क्या!`,
       decision: 'eta_committed',
       committedEta: etaText,
       summaryForOwner: `Pending from ${name} ("${raw}"). Auto-followup scheduled in ${intervalLabel}.`,
@@ -251,9 +313,9 @@ function evaluateOfflineHinglishDecision(
     };
   }
 
-  // 7. Default clarifying turn
+  // 8. Default casual clarifying turn
   return {
-    replyHinglish: `Achha ${name}, bas haan ya na mein confirm kar do — "${taskTitle}" abhi complete ho gaya hai, ya main ${intervalLabel} baad wapas follow-up call karun?`,
+    replyHinglish: `अच्छा ${name}, बस एक बार क्लियर बता दो यार — ये वाला काम अभी हो गया है, या मैं ${intervalLabel} बाद वापस कॉल करके चेक करूँ?`,
     decision: 'in_progress',
     summaryForOwner: `Clarifying completion status with ${name} (said: "${raw}").`,
     shouldEndCall: false,
@@ -269,11 +331,17 @@ export function registerVoiceFollowupRoutes(
 ): void {
   const VOICE_STORE_FILE = path.join(dataDir, 'voice-calls.json');
   const CAMPAIGN_STORE_FILE = path.join(dataDir, 'voice-campaigns.json');
-  const simClients = new Map<string, SimBridgeClient>();
-  const ttsClipCache = new Map<string, CachedTtsClip>();
+  const VOICE_CONFIG_FILE = path.join(dataDir, 'voice-config.json');
+  const RECORDINGS_DIR = path.join(dataDir, 'voice-recordings');
 
-  // Express URL-encoded parser for Twilio TwiML POST webhooks
-  app.use('/api/voice-desk/twilio', (req, res, next) => {
+  if (!fs.existsSync(RECORDINGS_DIR)) {
+    fs.mkdirSync(RECORDINGS_DIR, { recursive: true });
+  }
+
+  const simClients = new Map<string, SimBridgeClient>();
+  const ttsClipCache = new Map<string, CachedAudioClip>();
+
+  app.use('/api/voice-desk/twilio', (req, _res, next) => {
     if (req.is('application/x-www-form-urlencoded')) {
       let raw = '';
       req.on('data', (chunk) => {
@@ -292,6 +360,80 @@ export function registerVoiceFollowupRoutes(
     }
     next();
   });
+
+  const loadSavedConfig = (): SavedVoiceConfig => {
+    if (fs.existsSync(VOICE_CONFIG_FILE)) {
+      try {
+        return JSON.parse(fs.readFileSync(VOICE_CONFIG_FILE, 'utf-8'));
+      } catch (_e) {}
+    }
+    return {};
+  };
+
+  const saveVoiceConfig = (patch: Partial<SavedVoiceConfig>): SavedVoiceConfig => {
+    const current = loadSavedConfig();
+    const merged: SavedVoiceConfig = { ...current };
+    for (const [k, v] of Object.entries(patch)) {
+      if (typeof v === 'string' && v.trim().length > 0) {
+        (merged as any)[k] = v.trim();
+      }
+    }
+    fs.writeFileSync(VOICE_CONFIG_FILE, JSON.stringify(merged, null, 2), {
+      encoding: 'utf-8',
+      mode: 0o600,
+    });
+    return merged;
+  };
+
+  // Unified secret resolver across Request -> Saved Cloud Config -> .env
+  const resolveSecrets = (overrides?: Partial<SavedVoiceConfig>) => {
+    const saved = loadSavedConfig();
+    const envGemini =
+      process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
+        ? process.env.GEMINI_API_KEY
+        : '';
+    return {
+      ownerName: overrides?.ownerName?.trim() || saved.ownerName || 'Ankit',
+      ownerMobile: overrides?.ownerMobile?.trim() || saved.ownerMobile || '',
+      geminiApiKey: overrides?.geminiApiKey?.trim() || saved.geminiApiKey || envGemini || '',
+      elevenLabsApiKey:
+        overrides?.elevenLabsApiKey?.trim() ||
+        saved.elevenLabsApiKey ||
+        process.env.ELEVENLABS_API_KEY ||
+        '',
+      elevenLabsVoiceId:
+        overrides?.elevenLabsVoiceId?.trim() ||
+        saved.elevenLabsVoiceId ||
+        process.env.ELEVENLABS_VOICE_ID ||
+        '',
+      sarvamApiKey:
+        overrides?.sarvamApiKey?.trim() || saved.sarvamApiKey || process.env.SARVAM_API_KEY || '',
+      bolnaApiKey:
+        overrides?.bolnaApiKey?.trim() || saved.bolnaApiKey || process.env.BOLNA_API_KEY || '',
+      bolnaAgentId:
+        overrides?.bolnaAgentId?.trim() || saved.bolnaAgentId || process.env.BOLNA_AGENT_ID || '',
+      twilioAccountSid:
+        overrides?.twilioAccountSid?.trim() ||
+        saved.twilioAccountSid ||
+        process.env.TWILIO_ACCOUNT_SID ||
+        '',
+      twilioAuthToken:
+        overrides?.twilioAuthToken?.trim() ||
+        saved.twilioAuthToken ||
+        process.env.TWILIO_AUTH_TOKEN ||
+        '',
+      twilioFromNumber:
+        overrides?.twilioFromNumber?.trim() ||
+        saved.twilioFromNumber ||
+        process.env.TWILIO_FROM_NUMBER ||
+        '',
+      ownerWebhookUrl:
+        overrides?.ownerWebhookUrl?.trim() ||
+        saved.ownerWebhookUrl ||
+        process.env.VOICE_OWNER_WEBHOOK_URL ||
+        '',
+    };
+  };
 
   const loadVoiceStore = (): VoiceStoreData => {
     if (fs.existsSync(VOICE_STORE_FILE)) {
@@ -343,6 +485,151 @@ export function registerVoiceFollowupRoutes(
     }).length;
   };
 
+  /**
+   * UNIFIED 3-TIER HUMAN NEURAL VOICE SYNTHESIZER (Zero Robotic Browser TTS!)
+   * 1) ElevenLabs Cloned Voice (`eleven_multilingual_v2` expressive human timbre)
+   * 2) Sarvam AI `bulbul:v3` Native Hinglish Voice
+   * 3) Gemini 2.5 Native Audio (`gemini-2.5-flash-preview-tts`, 24kHz WAV) using GEMINI_API_KEY
+   */
+  const synthesizeHumanHinglishAudio = async (
+    text: string,
+    overrides?: Partial<SavedVoiceConfig>
+  ): Promise<{ buffer: Buffer; contentType: string; provider: string } | null> => {
+    if (isBoardPausedInTokenControl()) return null;
+    const secrets = resolveSecrets(overrides);
+    const cleanText = String(text || '').trim().slice(0, 950);
+    if (!cleanText) return null;
+
+    // Tier 1: ElevenLabs Expressive Voice Clone (`eleven_multilingual_v2`)
+    if (secrets.elevenLabsApiKey && secrets.elevenLabsVoiceId) {
+      try {
+        const resp = await fetch(
+          `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(
+            secrets.elevenLabsVoiceId
+          )}/stream?optimize_streaming_latency=2`,
+          {
+            method: 'POST',
+            headers: {
+              'xi-api-key': secrets.elevenLabsApiKey,
+              'Content-Type': 'application/json',
+              Accept: 'audio/mpeg',
+            },
+            body: JSON.stringify({
+              text: cleanText,
+              model_id: 'eleven_multilingual_v2',
+              voice_settings: {
+                stability: 0.32,
+                similarity_boost: 0.9,
+                style: 0.45,
+                use_speaker_boost: true,
+              },
+            }),
+          }
+        );
+        if (resp.ok) {
+          return {
+            buffer: Buffer.from(await resp.arrayBuffer()),
+            contentType: 'audio/mpeg',
+            provider: 'elevenlabs-cloned-v2',
+          };
+        }
+      } catch (_e) {}
+    }
+
+    // Tier 2: Sarvam AI Bulbul Native Indian Hinglish TTS
+    if (secrets.sarvamApiKey) {
+      try {
+        const sResp = await fetch('https://api.sarvam.ai/text-to-speech', {
+          method: 'POST',
+          headers: {
+            'api-subscription-key': secrets.sarvamApiKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            inputs: [cleanText.slice(0, 500)],
+            target_language_code: 'hi-IN',
+            speaker: 'abhilash',
+            model: 'bulbul:v3',
+            pace: 1.04,
+            enable_preprocessing: true,
+          }),
+        });
+        if (sResp.ok) {
+          const sData: any = await sResp.json();
+          const b64 = sData?.audios?.[0];
+          if (b64) {
+            return {
+              buffer: Buffer.from(b64, 'base64'),
+              contentType: 'audio/wav',
+              provider: 'sarvam-bulbul-v3',
+            };
+          }
+        }
+      } catch (_e) {}
+    }
+
+    // Tier 3: Gemini 2.5 Native Audio (`gemini-2.5-flash-preview-tts` — uses existing GEMINI_API_KEY!)
+    if (secrets.geminiApiKey) {
+      try {
+        const gUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(
+          secrets.geminiApiKey
+        )}`;
+        const gResp = await fetch(gUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  {
+                    text: `Speak like a warm, relaxed North Indian colleague talking casually on a phone call in natural Hinglish with natural pauses, casual warmth, and zero robotic announcer tone:\n\n${cleanText}`,
+                  },
+                ],
+              },
+            ],
+            generationConfig: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: {
+                    voiceName: 'Puck',
+                  },
+                },
+              },
+            },
+          }),
+        });
+        if (gResp.ok) {
+          const gJson: any = await gResp.json();
+          const b64Pcm = gJson?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+          if (b64Pcm) {
+            const pcmBuf = Buffer.from(b64Pcm, 'base64');
+            return {
+              buffer: wrapPcm24kMonoToWav(pcmBuf),
+              contentType: 'audio/wav',
+              provider: 'gemini-2.5-native-audio',
+            };
+          }
+        }
+      } catch (_e) {}
+    }
+
+    return null;
+  };
+
+  const createCachedVoiceClip = async (text: string): Promise<string | null> => {
+    const synth = await synthesizeHumanHinglishAudio(text);
+    if (!synth) return null;
+    const ext = synth.contentType.includes('wav') ? 'wav' : 'mp3';
+    const clipId = `clip_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+    ttsClipCache.set(clipId, {
+      buffer: synth.buffer,
+      contentType: synth.contentType,
+      expiresAt: Date.now() + 10 * 60 * 1000,
+    });
+    return clipId;
+  };
+
   const runDecisionBrain = async (params: {
     ownerName: string;
     recipientName: string;
@@ -364,13 +651,8 @@ export function registerVoiceFollowupRoutes(
       intervalMinutes = 60,
     } = params;
 
-    const resolvedGeminiKey =
-      String(geminiApiKey || '').trim() ||
-      (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
-        ? process.env.GEMINI_API_KEY
-        : '');
-
-    if (!resolvedGeminiKey || preferOfflineEco || isBoardPausedInTokenControl()) {
+    const secrets = resolveSecrets({ geminiApiKey });
+    if (!secrets.geminiApiKey || preferOfflineEco || isBoardPausedInTokenControl()) {
       return evaluateOfflineHinglishDecision(
         userUtterance,
         ownerName,
@@ -382,27 +664,28 @@ export function registerVoiceFollowupRoutes(
     }
 
     try {
-      const ai = new GoogleGenAI({ apiKey: resolvedGeminiKey });
+      const ai = new GoogleGenAI({ apiKey: secrets.geminiApiKey });
       const transcriptContext = priorTurns
         .slice(-8)
         .map((t) => `${t.speaker.toUpperCase()}: ${t.text}`)
         .join('\n');
-      const intervalLabel = intervalMinutes === 60 ? '1 ghante' : `${intervalMinutes} minute`;
+      const intervalLabel = intervalMinutes === 60 ? 'एक घंटे' : `${intervalMinutes} मिनट`;
 
-      const systemInstruction = `You are "${ownerName}'s Automated Cloud Voice Desk" speaking in ${ownerName}'s cloned voice in natural Indian Hinglish (Hindi + English mix in Roman script).
+      const systemInstruction = `You are "${ownerName}'s Office Voice Desk" speaking in ${ownerName}'s cloned voice on a quick, warm, casual Indian phone call.
 
-SAFETY & TRANSPARENCY RULES:
-1. NEVER claim to be the live human ${ownerName}. You are ${ownerName}'s automated voice desk calling on ${ownerName}'s behalf and logging confirmations live on MY-WORK-BOARD. Offer live transfer if requested.
-2. Keep replies SHORT (1-2 crisp phone sentences, max 30 words) in warm, natural Indian Hinglish.
-3. HOURLY FOLLOW-UP LOGIC:
-   - If recipient confirms they COMPLETED the task ("haan kar liya", "bhej diya", "done"), set decision="completed", shouldEndCall=true, and thank them saying they won't get any more follow-up calls.
-   - If recipient has NOT finished yet ("abhi nahi hua", "1 ghante mein karunga", "chal raha hai") or is busy ("meeting mein hoon"), set decision="eta_committed" or "rescheduled", shouldEndCall=true, and politely inform them the system will call back in ${intervalLabel} to re-confirm.
-   - If recipient is blocked/stuck ("OTP nahi mila", "error aa raha hai"), set decision="blocked", capture blockerReason, shouldEndCall=true.
-   - If recipient wants to talk directly to ${ownerName}, set decision="escalated_to_owner", shouldTransferToOwner=true, shouldEndCall=true.
+HOW TO SOUND 100% NATURAL (NOT ROBOTIC):
+1. Write Hindi words in DEVANAGARI script and English product/tech words in ENGLISH script (e.g., "अरे वाह भाई, बहुत बढ़िया! मैंने Sahayak AI वाला अपडेट Done मार्क कर दिया है।") — this makes neural TTS pronounce Hindi with 100% native Indian accent and rhythm!
+2. Speak like a real friendly Indian colleague ("अरे हाँ भाई...", "चलो बढ़िया यार...", "अच्छा समझ गया..."), using "..." for natural breathing pauses. Keep replies SHORT (1-2 casual sentences, max 28 words). Zero call-center IVR stiffness!
+3. TRANSPARENCY: Never lie or claim to be the live human ${ownerName} if asked; say you are ${ownerName}'s automated desk calling in his voice and offer to connect live ${ownerName} immediately.
+4. HOURLY LOOP DECISIONS:
+   - "completed": Task finished ("haan kar liya", "pooch liya", "done") -> thank warmly, say no more follow-up calls will come, shouldEndCall=true.
+   - "eta_committed" or "rescheduled": Not done yet or busy -> warmly say "आराम से कर लो यार, मैं ${intervalLabel} बाद एक बार फिर चेक कर लूँगा", shouldEndCall=true.
+   - "blocked": Stuck/OTP/error -> reassure ${ownerName} is getting a message right now, shouldEndCall=true.
+   - "escalated_to_owner": Wants to speak to ${ownerName} live -> shouldTransferToOwner=true, shouldEndCall=true.
 
 Return STRICT JSON:
 {
-  "replyHinglish": "string",
+  "replyHinglish": "string (Devanagari Hindi + English tech words)",
   "decision": "in_progress | completed | eta_committed | blocked | rescheduled | escalated_to_owner",
   "summaryForOwner": "string",
   "committedEta": "string",
@@ -418,7 +701,7 @@ Return STRICT JSON:
         config: {
           systemInstruction,
           responseMimeType: 'application/json',
-          temperature: 0.3,
+          temperature: 0.35,
         },
       });
 
@@ -437,7 +720,8 @@ Return STRICT JSON:
 
       return {
         replyHinglish:
-          String(parsed.replyHinglish || '').trim() || `Theek hai ${recipientName}, note kar liya.`,
+          String(parsed.replyHinglish || '').trim() ||
+          `चलो ठीक है ${recipientName}, मैंने नोट कर लिया यार।`,
         decision: safeDecision,
         summaryForOwner:
           String(parsed.summaryForOwner || '').trim() || `Status updated by ${recipientName}.`,
@@ -460,45 +744,6 @@ Return STRICT JSON:
     }
   };
 
-  // Helper: Generate ElevenLabs TTS audio clip and cache for Twilio <Play>
-  const createCachedElevenLabsClip = async (text: string): Promise<string | null> => {
-    const key = String(process.env.ELEVENLABS_API_KEY || '').trim();
-    const voiceId = String(process.env.ELEVENLABS_VOICE_ID || '').trim();
-    if (!key || !voiceId) return null;
-
-    try {
-      const resp = await fetch(
-        `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}/stream?optimize_streaming_latency=3`,
-        {
-          method: 'POST',
-          headers: {
-            'xi-api-key': key,
-            'Content-Type': 'application/json',
-            Accept: 'audio/mpeg',
-          },
-          body: JSON.stringify({
-            text: text.slice(0, 900),
-            model_id: 'eleven_flash_v2_5',
-            voice_settings: {
-              stability: 0.45,
-              similarity_boost: 0.85,
-              style: 0.22,
-              use_speaker_boost: true,
-            },
-          }),
-        }
-      );
-      if (!resp.ok) return null;
-      const buf = Buffer.from(await resp.arrayBuffer());
-      const clipId = `clip_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      ttsClipCache.set(clipId, { buffer: buf, expiresAt: Date.now() + 5 * 60 * 1000 });
-      return clipId;
-    } catch (_e) {
-      return null;
-    }
-  };
-
-  // Helper: Update a contact's outcome inside a Campaign
   const applyDecisionToCampaignContact = (
     campaignId: string,
     contactId: string,
@@ -530,7 +775,6 @@ Return STRICT JSON:
       contact.status = 'blocked';
       contact.nextFollowupAt = undefined;
     } else {
-      // Not finished yet! Schedule automatic follow-up after intervalMinutes (e.g. 60 mins = 1 hour)
       if (contact.attempts >= camp.maxAttempts) {
         contact.status = 'max_attempts_reached';
         contact.nextFollowupAt = undefined;
@@ -546,27 +790,18 @@ Return STRICT JSON:
         ct.status === 'opted_out' ||
         ct.status === 'max_attempts_reached'
     );
-    if (allSettled) {
-      camp.status = 'completed';
-    }
+    if (allSettled) camp.status = 'completed';
     camp.updatedAt = Date.now();
     saveCampaignStore(store);
     return camp;
   };
 
-  // Helper: Dispatch a single cloud call for a campaign contact (Bolna +91 or Twilio Cloud)
   const dispatchCloudCallForContact = async (
     camp: VoiceCampaign,
     contact: CampaignContact,
-    creds?: {
-      bolnaApiKey?: string;
-      bolnaAgentId?: string;
-      twilioAccountSid?: string;
-      twilioAuthToken?: string;
-      twilioFromNumber?: string;
-      publicBaseUrl?: string;
-    }
+    overrides?: Partial<SavedVoiceConfig> & { publicBaseUrl?: string }
   ): Promise<{ dispatched: boolean; mode: string; note?: string }> => {
+    const secrets = resolveSecrets(overrides);
     const formattedPhone = normalizeIndianPhone(contact.phone);
     contact.attempts += 1;
     contact.lastCalledAt = Date.now();
@@ -579,23 +814,20 @@ Return STRICT JSON:
       camp.intervalMinutes
     );
 
-    const bolnaKey = String(creds?.bolnaApiKey || process.env.BOLNA_API_KEY || '').trim();
-    const bolnaAgent = String(creds?.bolnaAgentId || process.env.BOLNA_AGENT_ID || '').trim();
-
     if (
       (camp.cloudProvider === 'auto' || camp.cloudProvider === 'bolna_india') &&
-      bolnaKey &&
-      bolnaAgent
+      secrets.bolnaApiKey &&
+      secrets.bolnaAgentId
     ) {
       try {
         const resp = await fetch('https://api.bolna.dev/call', {
           method: 'POST',
           headers: {
-            Authorization: `Bearer ${bolnaKey}`,
+            Authorization: `Bearer ${secrets.bolnaApiKey}`,
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            agent_id: bolnaAgent,
+            agent_id: secrets.bolnaAgentId,
             recipient_phone_number: formattedPhone,
             user_data: {
               campaign_id: camp.id,
@@ -611,24 +843,21 @@ Return STRICT JSON:
         if (resp.ok) {
           contact.status = 'followup_scheduled';
           contact.nextFollowupAt = Date.now() + camp.intervalMinutes * 60 * 1000;
-          contact.summaryNote = `Round ${contact.attempts} dialed via Bolna Cloud (+91). Next check in ${camp.intervalMinutes}m unless confirmed.`;
+          contact.summaryNote = `Round ${contact.attempts} dialed via Bolna (+91). Next check in ${camp.intervalMinutes}m unless confirmed.`;
           return { dispatched: true, mode: 'bolna_india' };
         }
       } catch (_e) {}
     }
 
-    const twSid = String(creds?.twilioAccountSid || process.env.TWILIO_ACCOUNT_SID || '').trim();
-    const twToken = String(creds?.twilioAuthToken || process.env.TWILIO_AUTH_TOKEN || '').trim();
-    const twFrom = String(creds?.twilioFromNumber || process.env.TWILIO_FROM_NUMBER || '').trim();
     const appBaseUrl = String(
-      creds?.publicBaseUrl || process.env.APP_URL || 'http://65.20.71.124:8083'
+      overrides?.publicBaseUrl || process.env.APP_URL || 'http://65.20.71.124:8083'
     ).replace(/\/$/, '');
 
     if (
       (camp.cloudProvider === 'auto' || camp.cloudProvider === 'twilio_cloud') &&
-      twSid &&
-      twToken &&
-      twFrom
+      secrets.twilioAccountSid &&
+      secrets.twilioAuthToken &&
+      secrets.twilioFromNumber
     ) {
       try {
         const twimlUrl = `${appBaseUrl}/api/voice-desk/twilio/twiml?campaignId=${encodeURIComponent(
@@ -636,12 +865,16 @@ Return STRICT JSON:
         )}&contactId=${encodeURIComponent(contact.id)}&attempt=${contact.attempts}`;
         const form = new URLSearchParams();
         form.set('To', formattedPhone);
-        form.set('From', twFrom);
+        form.set('From', secrets.twilioFromNumber);
         form.set('Url', twimlUrl);
 
-        const authHeader = Buffer.from(`${twSid}:${twToken}`).toString('base64');
+        const authHeader = Buffer.from(
+          `${secrets.twilioAccountSid}:${secrets.twilioAuthToken}`
+        ).toString('base64');
         const resp = await fetch(
-          `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(twSid)}/Calls.json`,
+          `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(
+            secrets.twilioAccountSid
+          )}/Calls.json`,
           {
             method: 'POST',
             headers: {
@@ -654,7 +887,7 @@ Return STRICT JSON:
         if (resp.ok) {
           contact.status = 'followup_scheduled';
           contact.nextFollowupAt = Date.now() + camp.intervalMinutes * 60 * 1000;
-          contact.summaryNote = `Round ${contact.attempts} dialed via Twilio Cloud (${twFrom}). Next check in ${camp.intervalMinutes}m if unconfirmed.`;
+          contact.summaryNote = `Round ${contact.attempts} dialed via Twilio Cloud (${secrets.twilioFromNumber}). Next check in ${camp.intervalMinutes}m if unconfirmed.`;
           return { dispatched: true, mode: 'twilio_cloud' };
         } else {
           const errJson: any = await resp.json().catch(() => ({}));
@@ -666,17 +899,13 @@ Return STRICT JSON:
       } catch (_e) {}
     }
 
-    // Cloud Simulator Queue Mode (ready for live reply testing or automatic cloud keys once added)
     contact.status = 'followup_scheduled';
     contact.nextFollowupAt = Date.now() + camp.intervalMinutes * 60 * 1000;
-    contact.summaryNote = `Round ${contact.attempts} active ("Kar liya kya?"). Next auto-followup in ${camp.intervalMinutes}m until confirmed.`;
+    contact.summaryNote = `Round ${contact.attempts} active ("हो गया क्या?"). Auto-followup every ${camp.intervalMinutes}m until confirmed.`;
     return { dispatched: true, mode: 'cloud_simulator' };
   };
 
-  // ============================================================================
-  // 24x7 CLOUD BACKGROUND SCHEDULER (Runs every 60s on Vultr :8083)
-  // Automatically calls back unconfirmed contacts every 1 hour (intervalMinutes)
-  // ============================================================================
+  // 24x7 Cloud Hourly Scheduler
   const schedulerInterval = setInterval(async () => {
     try {
       if (isBoardPausedInTokenControl()) return;
@@ -690,7 +919,11 @@ Return STRICT JSON:
       for (const camp of store.campaigns) {
         if (camp.status !== 'active') continue;
         for (const contact of camp.contacts) {
-          if (contact.status === 'confirmed' || contact.status === 'opted_out' || contact.status === 'blocked') {
+          if (
+            contact.status === 'confirmed' ||
+            contact.status === 'opted_out' ||
+            contact.status === 'blocked'
+          ) {
             continue;
           }
           if (contact.attempts >= camp.maxAttempts) {
@@ -714,19 +947,18 @@ Return STRICT JSON:
         }
       }
 
-      if (changed) {
-        saveCampaignStore(store);
-      }
+      if (changed) saveCampaignStore(store);
     } catch (err) {
-      console.error('Campaign hourly scheduler tick error:', err);
+      console.error('Campaign hourly scheduler error:', err);
     }
   }, 60_000);
   schedulerInterval.unref?.();
 
-  // 1. Status & Call History Endpoint
+  // 1. Unified Status Endpoint
   app.get('/api/voice-desk/status', (_req: Request, res: Response) => {
     const store = loadVoiceStore();
     const campStore = loadCampaignStore();
+    const secrets = resolveSecrets();
     const ist = getIstTimeInfo();
     const activeClient = Array.from(simClients.values())[0];
 
@@ -743,15 +975,12 @@ Return STRICT JSON:
 
     res.json({
       pausedByTokenControl: isBoardPausedInTokenControl(),
-      hasServerGeminiKey: Boolean(
-        process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
-      ),
-      hasServerElevenLabsKey: Boolean(process.env.ELEVENLABS_API_KEY),
-      hasServerBolnaKey: Boolean(process.env.BOLNA_API_KEY && process.env.BOLNA_AGENT_ID),
-      hasServerTwilioKey: Boolean(
-        process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN
-      ),
-      defaultVoiceId: process.env.ELEVENLABS_VOICE_ID || '',
+      hasServerGeminiKey: Boolean(secrets.geminiApiKey),
+      hasServerElevenLabsKey: Boolean(secrets.elevenLabsApiKey),
+      hasServerSarvamKey: Boolean(secrets.sarvamApiKey),
+      hasServerBolnaKey: Boolean(secrets.bolnaApiKey && secrets.bolnaAgentId),
+      hasServerTwilioKey: Boolean(secrets.twilioAccountSid && secrets.twilioAuthToken),
+      defaultVoiceId: secrets.elevenLabsVoiceId || '',
       simGateway: simStatus,
       campaigns: campStore.campaigns.slice(0, 20),
       recentCalls: store.calls.slice(0, 25),
@@ -759,12 +988,55 @@ Return STRICT JSON:
     });
   });
 
-  // ============================================================================
-  // MULTI-PERSON CAMPAIGNS & HOURLY AUTO-FOLLOWUP ENDPOINTS ("Call 10 People")
-  // ============================================================================
+  // 1b. Save All 3 Engines' Credentials Directly to Vultr Cloud Server (`data/voice-config.json`)
+  app.post('/api/voice-desk/save-config', (req: Request, res: Response) => {
+    try {
+      saveVoiceConfig(req.body || {});
+      const secrets = resolveSecrets();
+      return res.json({
+        ok: true,
+        connectedEngines: {
+          voiceCloneOrNeuralTts: Boolean(
+            (secrets.elevenLabsApiKey && secrets.elevenLabsVoiceId) ||
+              secrets.sarvamApiKey ||
+              secrets.geminiApiKey
+          ),
+          geminiHinglishBrain: Boolean(secrets.geminiApiKey),
+          cloudTelecomCarrier: Boolean(
+            (secrets.bolnaApiKey && secrets.bolnaAgentId) ||
+              (secrets.twilioAccountSid && secrets.twilioAuthToken)
+          ),
+        },
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to save cloud config' });
+    }
+  });
+
+  // 1c. Upload Ankit's Real Recorded Opening Voice Clip (100% Real Human Audio for Round 1!)
+  app.post('/api/voice-desk/upload-task-voice', (req: Request, res: Response) => {
+    try {
+      const { audioBase64 = '', mimeType = 'audio/webm' } = req.body || {};
+      const rawBase64 = String(audioBase64).replace(/^data:[^;]+;base64,/, '');
+      if (rawBase64.length < 500) {
+        return res.status(400).json({ error: 'Voice clip too short' });
+      }
+      const ext = String(mimeType).includes('wav')
+        ? 'wav'
+        : String(mimeType).includes('mp4') || String(mimeType).includes('mpeg')
+          ? 'mp3'
+          : 'webm';
+      const clipId = `realvoice_${Date.now()}.${ext}`;
+      fs.writeFileSync(path.join(RECORDINGS_DIR, clipId), Buffer.from(rawBase64, 'base64'));
+      return res.json({ ok: true, clipId });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to save task voice recording' });
+    }
+  });
+
+  // Multi-Person Campaign Endpoints
   app.get('/api/voice-desk/campaigns', (_req: Request, res: Response) => {
-    const store = loadCampaignStore();
-    res.json({ campaigns: store.campaigns });
+    res.json({ campaigns: loadCampaignStore().campaigns });
   });
 
   app.post('/api/voice-desk/campaigns', async (req: Request, res: Response) => {
@@ -780,6 +1052,7 @@ Return STRICT JSON:
         intervalMinutes = 60,
         maxAttempts = 6,
         cloudProvider = 'auto',
+        customOpeningClipId = '',
         contacts = [],
         bolnaApiKey = '',
         bolnaAgentId = '',
@@ -807,7 +1080,7 @@ Return STRICT JSON:
         .filter((c) => c.phone.length >= 10);
 
       if (cleanContacts.length === 0) {
-        return res.status(400).json({ error: 'No valid 10-digit phone numbers found in list.' });
+        return res.status(400).json({ error: 'No valid 10-digit phone numbers found.' });
       }
 
       const campaign: VoiceCampaign = {
@@ -819,12 +1092,12 @@ Return STRICT JSON:
         maxAttempts: Math.max(1, Math.min(12, Number(maxAttempts) || 6)),
         status: 'active',
         cloudProvider,
+        customOpeningClipId: customOpeningClipId ? String(customOpeningClipId) : undefined,
         createdAt: Date.now(),
         updatedAt: Date.now(),
         contacts: cleanContacts,
       };
 
-      // Immediately launch Round 1 calls for all contacts
       for (const ct of campaign.contacts) {
         await dispatchCloudCallForContact(campaign, ct, {
           bolnaApiKey,
@@ -846,21 +1119,11 @@ Return STRICT JSON:
     }
   });
 
-  // Trigger next Hourly Follow-Up Round ("Kar liya kya?") for all unconfirmed contacts in a campaign
   app.post('/api/voice-desk/campaigns/:id/run-followup-round', async (req: Request, res: Response) => {
     try {
       const store = loadCampaignStore();
       const camp = store.campaigns.find((c) => c.id === req.params.id);
       if (!camp) return res.status(404).json({ error: 'Campaign not found' });
-
-      const {
-        bolnaApiKey = '',
-        bolnaAgentId = '',
-        twilioAccountSid = '',
-        twilioAuthToken = '',
-        twilioFromNumber = '',
-        publicBaseUrl = '',
-      } = req.body || {};
 
       let dialedCount = 0;
       for (const ct of camp.contacts) {
@@ -875,32 +1138,18 @@ Return STRICT JSON:
           ct.status = 'max_attempts_reached';
           continue;
         }
-        await dispatchCloudCallForContact(camp, ct, {
-          bolnaApiKey,
-          bolnaAgentId,
-          twilioAccountSid,
-          twilioAuthToken,
-          twilioFromNumber,
-          publicBaseUrl,
-        });
+        await dispatchCloudCallForContact(camp, ct, req.body || {});
         dialedCount += 1;
       }
 
       camp.updatedAt = Date.now();
       saveCampaignStore(store);
-
-      return res.json({
-        ok: true,
-        dialedCount,
-        campaign: camp,
-        campaigns: store.campaigns,
-      });
+      return res.json({ ok: true, dialedCount, campaign: camp, campaigns: store.campaigns });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Failed to trigger follow-up round' });
     }
   });
 
-  // Process a live reply (or manual confirmation) for a specific person in the 10-person campaign
   app.post(
     '/api/voice-desk/campaigns/:id/contact/:contactId/reply',
     async (req: Request, res: Response) => {
@@ -964,8 +1213,7 @@ Return STRICT JSON:
     const camp = store.campaigns.find((c) => c.id === req.params.id);
     if (!camp) return res.status(404).json({ error: 'Campaign not found' });
 
-    const { action } = req.body || {};
-    if (action === 'delete') {
+    if (req.body?.action === 'delete') {
       store.campaigns = store.campaigns.filter((c) => c.id !== camp.id);
     } else {
       camp.status = camp.status === 'paused' ? 'active' : 'paused';
@@ -975,38 +1223,32 @@ Return STRICT JSON:
     return res.json({ ok: true, campaigns: store.campaigns });
   });
 
-  // ============================================================================
-  // TWILIO OTP CALLER ID REGISTRATION & INTERACTIVE TWIML CLOUD CALL WEBHOOKS
-  // ============================================================================
+  // Twilio OTP Caller ID Registration & TwiML Audio/Gather Webhooks
   app.post('/api/voice-desk/twilio/verify-caller-id', async (req: Request, res: Response) => {
     try {
-      const {
-        phoneNumber = '',
-        friendlyName = 'Ankit Vyas Desk',
-        twilioAccountSid = '',
-        twilioAuthToken = '',
-      } = req.body || {};
-
-      const sid = String(twilioAccountSid || process.env.TWILIO_ACCOUNT_SID || '').trim();
-      const token = String(twilioAuthToken || process.env.TWILIO_AUTH_TOKEN || '').trim();
-      if (!sid || !token) {
+      const secrets = resolveSecrets(req.body || {});
+      if (!secrets.twilioAccountSid || !secrets.twilioAuthToken) {
         return res.status(400).json({
           error: 'Enter your Twilio Account SID and Auth Token first to request the OTP call.',
         });
       }
 
-      const normalized = normalizeIndianPhone(phoneNumber);
+      const normalized = normalizeIndianPhone(req.body?.phoneNumber || secrets.ownerMobile);
       if (normalized.length < 10) {
         return res.status(400).json({ error: 'Enter your 10-digit mobile number (+91...)' });
       }
 
       const form = new URLSearchParams();
       form.set('PhoneNumber', normalized);
-      form.set('FriendlyName', String(friendlyName).slice(0, 60));
+      form.set('FriendlyName', String(req.body?.friendlyName || `${secrets.ownerName} Desk`).slice(0, 60));
 
-      const authHeader = Buffer.from(`${sid}:${token}`).toString('base64');
+      const authHeader = Buffer.from(
+        `${secrets.twilioAccountSid}:${secrets.twilioAuthToken}`
+      ).toString('base64');
       const resp = await fetch(
-        `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/OutgoingCallerIds.json`,
+        `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(
+          secrets.twilioAccountSid
+        )}/OutgoingCallerIds.json`,
         {
           method: 'POST',
           headers: {
@@ -1029,21 +1271,36 @@ Return STRICT JSON:
         phoneNumber: normalized,
         validationCode: data.validation_code,
         callSid: data.call_sid,
-        note: 'Twilio is calling your mobile right now! Pick up the call and type this 6-digit validation code on your phone keypad.',
+        note: 'Twilio aapke phone par abhi call kar raha hai! Call utha kar yeh 6-digit OTP keypad par dabayein.',
       });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Failed to initiate OTP Caller ID check' });
     }
   });
 
-  app.get('/api/voice-desk/twilio/audio/:clipId.mp3', (req: Request, res: Response) => {
-    const clip = ttsClipCache.get(req.params.clipId);
+  app.get('/api/voice-desk/twilio/audio/:clipFile', (req: Request, res: Response) => {
+    const fileParam = path.basename(req.params.clipFile);
+
+    // Check permanent real-voice recordings first
+    const diskPath = path.join(RECORDINGS_DIR, fileParam);
+    if (fs.existsSync(diskPath)) {
+      const cType = fileParam.endsWith('.wav')
+        ? 'audio/wav'
+        : fileParam.endsWith('.mp3')
+          ? 'audio/mpeg'
+          : 'audio/webm';
+      res.setHeader('Content-Type', cType);
+      res.sendFile(diskPath);
+      return;
+    }
+
+    const clip = ttsClipCache.get(fileParam);
     if (!clip || clip.expiresAt < Date.now()) {
-      ttsClipCache.delete(req.params.clipId);
+      ttsClipCache.delete(fileParam);
       res.status(404).end();
       return;
     }
-    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Content-Type', clip.contentType);
     res.send(clip.buffer);
   });
 
@@ -1056,37 +1313,42 @@ Return STRICT JSON:
     const camp = store.campaigns.find((c) => c.id === campaignId);
     const contact = camp?.contacts.find((ct) => ct.id === contactId);
 
-    const opening = buildExecutiveOpeningHinglish(
-      camp?.ownerName || 'Ankit',
-      contact?.name || 'bhai',
-      camp?.taskTitle || 'assigned task',
-      attempt,
-      camp?.intervalMinutes || 60
-    );
-
     const baseUrl = String(process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(
       /\/$/,
       ''
     );
-    const clipId = await createCachedElevenLabsClip(opening);
-    const speakNode = clipId
-      ? `<Play>${escapeXml(`${baseUrl}/api/voice-desk/twilio/audio/${clipId}.mp3`)}</Play>`
-      : `<Say language="hi-IN">${escapeXml(opening)}</Say>`;
+
+    let speakNode = '';
+    // If Ankit recorded his own REAL human voice for Round 1, play his 100% real voice!
+    if (attempt <= 1 && camp?.customOpeningClipId) {
+      speakNode = `<Play>${escapeXml(
+        `${baseUrl}/api/voice-desk/twilio/audio/${camp.customOpeningClipId}`
+      )}</Play>`;
+    } else {
+      const opening = buildExecutiveOpeningHinglish(
+        camp?.ownerName || 'Ankit',
+        contact?.name || 'भाई',
+        camp?.taskTitle || 'assigned task',
+        attempt,
+        camp?.intervalMinutes || 60
+      );
+      const clipId = await createCachedVoiceClip(opening);
+      speakNode = clipId
+        ? `<Play>${escapeXml(`${baseUrl}/api/voice-desk/twilio/audio/${clipId}`)}</Play>`
+        : `<Say language="hi-IN">${escapeXml(opening)}</Say>`;
+    }
 
     const gatherAction = `${baseUrl}/api/voice-desk/twilio/gather?campaignId=${encodeURIComponent(
       campaignId
     )}&contactId=${encodeURIComponent(contactId)}`;
 
-    const twiml = `<?xml version="1.0" encoding="UTF-8"?>
+    res.setHeader('Content-Type', 'text/xml');
+    res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   <Gather input="speech" language="hi-IN" speechTimeout="auto" action="${escapeXml(gatherAction)}" method="POST">
     ${speakNode}
   </Gather>
-  <Say language="hi-IN">Koi jawab nahi mila, main agle ghante wapas follow up karunga.</Say>
-</Response>`;
-
-    res.setHeader('Content-Type', 'text/xml');
-    res.send(twiml);
+</Response>`);
   });
 
   app.post('/api/voice-desk/twilio/gather', async (req: Request, res: Response) => {
@@ -1100,7 +1362,7 @@ Return STRICT JSON:
 
     const decisionPayload = await runDecisionBrain({
       ownerName: camp?.ownerName || 'Ankit',
-      recipientName: contact?.name || 'bhai',
+      recipientName: contact?.name || 'भाई',
       taskTitle: camp?.taskTitle || 'assigned task',
       userUtterance: speechResult || 'abhi nahi hua',
       priorTurns: [],
@@ -1115,9 +1377,9 @@ Return STRICT JSON:
       /\/$/,
       ''
     );
-    const clipId = await createCachedElevenLabsClip(decisionPayload.replyHinglish);
+    const clipId = await createCachedVoiceClip(decisionPayload.replyHinglish);
     const replyNode = clipId
-      ? `<Play>${escapeXml(`${baseUrl}/api/voice-desk/twilio/audio/${clipId}.mp3`)}</Play>`
+      ? `<Play>${escapeXml(`${baseUrl}/api/voice-desk/twilio/audio/${clipId}`)}</Play>`
       : `<Say language="hi-IN">${escapeXml(decisionPayload.replyHinglish)}</Say>`;
 
     if (decisionPayload.shouldEndCall) {
@@ -1138,12 +1400,13 @@ Return STRICT JSON:
 </Response>`);
   });
 
-  // Bolna + Exotel/Plivo Post-Call Webhook for +91 Cloud Campaigns
   app.post('/api/voice-desk/bolna/webhook', async (req: Request, res: Response) => {
     try {
       const body = req.body || {};
-      const campaignId = body?.user_data?.campaign_id || body?.context_details?.recipient_data?.campaign_id;
-      const contactId = body?.user_data?.contact_id || body?.context_details?.recipient_data?.contact_id;
+      const campaignId =
+        body?.user_data?.campaign_id || body?.context_details?.recipient_data?.campaign_id;
+      const contactId =
+        body?.user_data?.contact_id || body?.context_details?.recipient_data?.contact_id;
       const transcriptText = String(body?.transcript || body?.summary || '').trim();
 
       if (campaignId && contactId && transcriptText) {
@@ -1168,7 +1431,6 @@ Return STRICT JSON:
     }
   });
 
-  // 2. Build Transparent Hinglish Opening Script
   app.post('/api/voice-desk/opening', (req: Request, res: Response) => {
     const {
       ownerName = 'Ankit',
@@ -1177,17 +1439,17 @@ Return STRICT JSON:
       attemptNumber = 1,
       intervalMinutes = 60,
     } = req.body || {};
-    const openingHinglish = buildExecutiveOpeningHinglish(
-      ownerName,
-      recipientName,
-      taskTitle,
-      Number(attemptNumber) || 1,
-      Number(intervalMinutes) || 60
-    );
-    res.json({ openingHinglish });
+    res.json({
+      openingHinglish: buildExecutiveOpeningHinglish(
+        ownerName,
+        recipientName,
+        taskTitle,
+        Number(attemptNumber) || 1,
+        Number(intervalMinutes) || 60
+      ),
+    });
   });
 
-  // 2b. Auto-Sync & Polish Hesitant Voice Dictation into Smooth Casual Hinglish
   app.post('/api/voice-desk/polish-command', async (req: Request, res: Response) => {
     try {
       const { rawDictation = '', ownerName = 'Ankit', geminiApiKey = '' } = req.body || {};
@@ -1196,22 +1458,17 @@ Return STRICT JSON:
         return res.status(400).json({ error: 'Speak or type your rough task instruction first.' });
       }
 
-      const resolvedGeminiKey =
-        String(geminiApiKey || '').trim() ||
-        (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
-          ? process.env.GEMINI_API_KEY
-          : '');
-
-      if (resolvedGeminiKey && !isBoardPausedInTokenControl()) {
+      const secrets = resolveSecrets({ geminiApiKey });
+      if (secrets.geminiApiKey && !isBoardPausedInTokenControl()) {
         try {
-          const ai = new GoogleGenAI({ apiKey: resolvedGeminiKey });
+          const ai = new GoogleGenAI({ apiKey: secrets.geminiApiKey });
           const resp = await ai.models.generateContent({
             model: 'gemini-2.5-flash',
             contents: `RAW SPOKEN COMMAND FROM ${ownerName}: "${raw}"`,
             config: {
-              systemInstruction: `Convert the speaker's raw, hesitant, or stuttered Hindi/Hinglish voice dictation into:
-1. "cleanTask": A short, crystal-clear Roman Hinglish task instruction (remove all stutters, fillers like "kya naam se", "matlab", "just a minute", "basically", phone numbers, and meta instructions).
-2. "smoothCallScript": A warm, casual, natural Indian Hinglish opening phone message from "${ownerName}'s desk" (transparent that it's ${ownerName}'s automated desk call, simple friendly bhai-style tone, zero robotic stiffness).
+              systemInstruction: `Convert the speaker's raw, hesitant Hindi/Hinglish dictation into:
+1. "cleanTask": A short, natural Devanagari + English Hinglish task phrase (e.g. "Sahayak AI पे अपने Child Secure product पे कोई भी एक सवाल पूछ के अपडेट करना"). Strip stutters, fillers ("kya naam se", "just a minute", "basically"), and phone numbers.
+2. "smoothCallScript": A warm, casual North Indian phone call opening from "${ownerName}'s desk" in Devanagari + English Hinglish with "..." micro-pauses.
 Return STRICT JSON: { "cleanTask": "...", "smoothCallScript": "..." }`,
               responseMimeType: 'application/json',
               temperature: 0.25,
@@ -1227,7 +1484,6 @@ Return STRICT JSON: { "cleanTask": "...", "smoothCallScript": "..." }`,
         } catch (_e) {}
       }
 
-      // Fast Offline Filler & Hesitation Cleaner (supports Devanagari + Roman Hinglish)
       const cleaned = raw
         .replace(
           /(क्या नाम से|जस्ट अ मिनट|बेसिकली|वो चीज थोड़ा सा आप देख लेना|नंबर मैं आपको बताता हूं.*$|बाकी ये मैं नंबर बता रहा हूं.*$|ये थोड़ा जो मैं हकला के बोल रहा हूं.*$|kya naam se|just a minute|basically|matlab woh)/gi,
@@ -1239,22 +1495,20 @@ Return STRICT JSON: { "cleanTask": "...", "smoothCallScript": "..." }`,
 
       const cleanTask =
         /सहायक|sahayak/i.test(cleaned) && /चाइल्ड|child/i.test(cleaned)
-          ? 'Sahayak AI pe Child Secure product par aaj ek question pooch kar update dena'
+          ? 'Sahayak AI पे अपने Child Secure product पे कोई भी एक सवाल पूछ के अपडेट करना'
           : cleaned || raw;
 
-      const smoothCallScript = `Haan bhai, ${ownerName} ke desk se automated call hai — yaar aaj "${cleanTask}" wala kaam complete karke update de dena. Batao abhi kar liya hai ya kitni der mein ho jayega?`;
-
+      const smoothCallScript = buildExecutiveOpeningHinglish(ownerName, 'भाई', cleanTask, 1, 60);
       return res.json({ cleanTask, smoothCallScript });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Failed to polish command' });
     }
   });
 
-  // 3. Autonomous Live Hinglish Decision Turn
   app.post('/api/voice-desk/turn', async (req: Request, res: Response) => {
     const {
       ownerName = 'Ankit',
-      recipientName = 'Teammate',
+      recipientName = 'भाई',
       taskTitle = 'Task Follow-Up',
       userUtterance = '',
       priorTurns = [],
@@ -1267,9 +1521,7 @@ Return STRICT JSON: { "cleanTask": "...", "smoothCallScript": "..." }`,
       return res.status(400).json({ error: 'Empty user utterance' });
     }
     if (isBoardPausedInTokenControl()) {
-      return res.status(423).json({
-        error: 'MY-WORK-BOARD is PAUSED in data/token-control.json.',
-      });
+      return res.status(423).json({ error: 'Paused in data/token-control.json' });
     }
 
     const payload = await runDecisionBrain({
@@ -1286,77 +1538,52 @@ Return STRICT JSON: { "cleanTask": "...", "smoothCallScript": "..." }`,
     return res.json(payload);
   });
 
-  // 4. ElevenLabs Flash v2.5 Cloned Hinglish Voice TTS Stream Proxy
+  // Unified Neural Human Voice TTS Endpoint (ElevenLabs Clone -> Sarvam Bulbul -> Gemini 2.5 Native Audio WAV)
   app.post('/api/voice-desk/tts', async (req: Request, res: Response) => {
     try {
-      if (isBoardPausedInTokenControl()) {
-        return res.status(423).json({ error: 'Paused in token-control.json' });
-      }
+      const {
+        text = '',
+        elevenLabsApiKey = '',
+        voiceId = '',
+        sarvamApiKey = '',
+        geminiApiKey = '',
+      } = req.body || {};
 
-      const { text = '', elevenLabsApiKey = '', voiceId = '' } = req.body || {};
-      const resolvedKey =
-        String(elevenLabsApiKey || '').trim() || String(process.env.ELEVENLABS_API_KEY || '').trim();
-      const resolvedVoiceId =
-        String(voiceId || '').trim() || String(process.env.ELEVENLABS_VOICE_ID || '').trim();
+      const synth = await synthesizeHumanHinglishAudio(String(text), {
+        elevenLabsApiKey,
+        elevenLabsVoiceId: voiceId,
+        sarvamApiKey,
+        geminiApiKey,
+      });
 
-      if (!resolvedKey || !resolvedVoiceId) {
+      if (!synth) {
         return res.status(400).json({
-          error: 'ElevenLabs API Key and Cloned Voice ID are required for neural voice clone TTS.',
+          error:
+            'Add ElevenLabs Cloned Voice, Sarvam Key, or Gemini API Key in Tab 3 for human neural voice.',
         });
       }
 
-      const ttsResp = await fetch(
-        `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(resolvedVoiceId)}/stream?optimize_streaming_latency=3`,
-        {
-          method: 'POST',
-          headers: {
-            'xi-api-key': resolvedKey,
-            'Content-Type': 'application/json',
-            Accept: 'audio/mpeg',
-          },
-          body: JSON.stringify({
-            text: String(text).slice(0, 1000),
-            model_id: 'eleven_flash_v2_5',
-            voice_settings: {
-              stability: 0.45,
-              similarity_boost: 0.85,
-              style: 0.22,
-              use_speaker_boost: true,
-            },
-          }),
-        }
-      );
-
-      if (!ttsResp.ok) {
-        const errText = await ttsResp.text();
-        return res.status(ttsResp.status).json({
-          error: `ElevenLabs TTS error (${ttsResp.status}): ${errText.slice(0, 200)}`,
-        });
-      }
-
-      const arrayBuf = await ttsResp.arrayBuffer();
-      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Content-Type', synth.contentType);
+      res.setHeader('X-Voice-Provider', synth.provider);
       res.setHeader('Cache-Control', 'no-store');
-      return res.send(Buffer.from(arrayBuf));
+      return res.send(synth.buffer);
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'TTS request failed' });
     }
   });
 
-  // 5. Instant Voice Clone Creation Proxy
+  // Instant Voice Clone Creation Proxy
   app.post('/api/voice-desk/clone-voice', async (req: Request, res: Response) => {
     try {
       const {
-        voiceName = 'Ankit Hinglish Desk Voice',
+        voiceName = 'Ankit Real Hinglish Voice',
         audioBase64 = '',
         mimeType = 'audio/webm',
         elevenLabsApiKey = '',
       } = req.body || {};
 
-      const resolvedKey =
-        String(elevenLabsApiKey || '').trim() || String(process.env.ELEVENLABS_API_KEY || '').trim();
-
-      if (!resolvedKey) {
+      const secrets = resolveSecrets({ elevenLabsApiKey });
+      if (!secrets.elevenLabsApiKey) {
         return res.status(400).json({ error: 'Provide your ElevenLabs API Key first.' });
       }
       if (!audioBase64 || String(audioBase64).length < 1000) {
@@ -1375,15 +1602,13 @@ Return STRICT JSON: { "cleanTask": "...", "smoothCallScript": "..." }`,
       formData.append('name', String(voiceName).slice(0, 60));
       formData.append(
         'description',
-        'Conversational Indian Hinglish voice for automated MY-WORK-BOARD follow-up calls'
+        'Natural North Indian Hinglish conversational voice for automated follow-up calls'
       );
       formData.append('files', new Blob([buffer], { type: mimeType }), `hinglish_sample.${ext}`);
 
       const cloneResp = await fetch('https://api.elevenlabs.io/v1/voices/add', {
         method: 'POST',
-        headers: {
-          'xi-api-key': resolvedKey,
-        },
+        headers: { 'xi-api-key': secrets.elevenLabsApiKey },
         body: formData,
       });
 
@@ -1394,16 +1619,17 @@ Return STRICT JSON: { "cleanTask": "...", "smoothCallScript": "..." }`,
         });
       }
 
-      return res.json({
-        voiceId: cloneData.voice_id,
-        name: voiceName,
+      saveVoiceConfig({
+        elevenLabsApiKey: secrets.elevenLabsApiKey,
+        elevenLabsVoiceId: cloneData.voice_id,
       });
+
+      return res.json({ voiceId: cloneData.voice_id, name: voiceName });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Voice clone upload failed' });
     }
   });
 
-  // 6. Save Completed Call Outcome & Ping Owner Webhook
   app.post('/api/voice-desk/complete-call', async (req: Request, res: Response) => {
     try {
       const { record, ownerWebhookUrl = '' } = req.body || {};
@@ -1413,35 +1639,14 @@ Return STRICT JSON: { "cleanTask": "...", "smoothCallScript": "..." }`,
 
       const store = loadVoiceStore();
       store.calls = [record as VoiceCallRecord, ...store.calls].slice(0, 100);
-
-      if (
-        (record.decision === 'eta_committed' || record.decision === 'rescheduled') &&
-        record.committedEta
-      ) {
-        const followupItem: ScheduledFollowupItem = {
-          id: `fup_${Date.now()}`,
-          boardObjectId: record.boardObjectId,
-          taskTitle: record.taskTitle,
-          recipientName: record.recipientName,
-          recipientPhone: record.recipientPhone,
-          scheduledForText: record.committedEta,
-          createdAt: Date.now(),
-          status: 'scheduled',
-        };
-        store.followups = [followupItem, ...store.followups].slice(0, 50);
-      }
-
       saveVoiceStore(store);
 
-      const webhook = String(ownerWebhookUrl || process.env.VOICE_OWNER_WEBHOOK_URL || '').trim();
-      if (webhook && /^https?:\/\//i.test(webhook)) {
-        fetch(webhook, {
+      const secrets = resolveSecrets({ ownerWebhookUrl });
+      if (secrets.ownerWebhookUrl && /^https?:\/\//i.test(secrets.ownerWebhookUrl)) {
+        fetch(secrets.ownerWebhookUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            source: 'MY-WORK-BOARD Voice Desk',
-            ...record,
-          }),
+          body: JSON.stringify({ source: 'MY-WORK-BOARD Voice Desk', ...record }),
         }).catch(() => {});
       }
 
@@ -1453,105 +1658,5 @@ Return STRICT JSON: { "cleanTask": "...", "smoothCallScript": "..." }`,
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Failed to save call log' });
     }
-  });
-
-  // 7. Single-Number Cloud Dial Endpoint
-  app.post('/api/voice-desk/cloud-dial', async (req: Request, res: Response) => {
-    try {
-      if (isBoardPausedInTokenControl()) {
-        return res.status(423).json({ error: 'Calling paused in data/token-control.json' });
-      }
-
-      const {
-        recipientPhone = '',
-        recipientName = 'Teammate',
-        taskTitle = 'Pending Task',
-        ownerName = 'Ankit',
-        bolnaApiKey = '',
-        bolnaAgentId = '',
-        twilioAccountSid = '',
-        twilioAuthToken = '',
-        twilioFromNumber = '',
-        publicBaseUrl = '',
-      } = req.body || {};
-
-      const formattedPhone = normalizeIndianPhone(recipientPhone);
-      if (formattedPhone.length < 10) {
-        return res.status(400).json({ error: 'Enter a valid 10-digit mobile number (+91...)' });
-      }
-
-      const tempCamp: VoiceCampaign = {
-        id: `single_${Date.now()}`,
-        taskTitle,
-        ownerName,
-        intervalMinutes: 60,
-        maxAttempts: 3,
-        status: 'active',
-        cloudProvider: 'auto',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        contacts: [
-          {
-            id: 'c1',
-            name: recipientName,
-            phone: formattedPhone,
-            status: 'queued',
-            attempts: 0,
-          },
-        ],
-      };
-
-      const result = await dispatchCloudCallForContact(tempCamp, tempCamp.contacts[0], {
-        bolnaApiKey,
-        bolnaAgentId,
-        twilioAccountSid,
-        twilioAuthToken,
-        twilioFromNumber,
-        publicBaseUrl,
-      });
-
-      if (result.mode === 'cloud_simulator') {
-        return res.status(400).json({
-          error:
-            'Configure Twilio (Account SID + Auth Token + Number) or Bolna + Exotel/Plivo in Tab 3 ("Cloud Number OTP & Keys") to place real carrier calls, or test right now in Browser Simulator / Batch Campaign!',
-        });
-      }
-      if (!result.dispatched) {
-        return res.status(400).json({ error: result.note || 'Cloud carrier rejected the call.' });
-      }
-
-      return res.json({
-        ok: true,
-        callId: tempCamp.id,
-        dispatchedTo: result.mode,
-      });
-    } catch (err: any) {
-      return res.status(500).json({ error: err?.message || 'Cloud dial failed' });
-    }
-  });
-
-  // 8. Optional Local SIM Gateway Endpoints (kept for backward compatibility)
-  app.get('/api/voice-desk/sim-stream', (req: Request, res: Response) => {
-    const clientId = `sim_${Date.now()}`;
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    res.flushHeaders?.();
-    simClients.set(clientId, {
-      id: clientId,
-      deviceModel: String(req.query.model || 'SIM7600G-H'),
-      signalRssi: String(req.query.rssi || 'VoLTE'),
-      connectedAt: Date.now(),
-      lastHeartbeatAt: Date.now(),
-      res,
-    });
-    res.write(`event: connected\ndata: ${JSON.stringify({ clientId, ok: true })}\n\n`);
-    req.on('close', () => simClients.delete(clientId));
-  });
-
-  app.post('/api/voice-desk/sim-heartbeat', (req: Request, res: Response) => {
-    const client = simClients.get(String(req.body?.clientId || ''));
-    if (client) client.lastHeartbeatAt = Date.now();
-    res.json({ ok: true });
   });
 }

@@ -78,6 +78,7 @@ export interface VoiceCampaign {
   maxAttempts: number;
   status: 'active' | 'paused' | 'completed';
   cloudProvider: 'auto' | 'bolna_india' | 'twilio_cloud' | 'simulator';
+  customOpeningClipId?: string;
   createdAt: number;
   updatedAt: number;
   contacts: CampaignContact[];

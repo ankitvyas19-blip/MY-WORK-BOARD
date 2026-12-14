@@ -7,3 +7,7 @@ coverage/
 .env*
 !.env.example
 !deploy/vultr/.env.vultr.example
+data/voice-config.json
+data/voice-calls.json
+data/voice-campaigns.json
+data/voice-recordings/

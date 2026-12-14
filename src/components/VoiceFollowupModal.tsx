@@ -179,6 +179,9 @@ export const VoiceFollowupModal: React.FC<VoiceFollowupModalProps> = ({
   const [geminiApiKey, setGeminiApiKey] = useState(
     () => localStorage.getItem('mwb_gemini_key') || ''
   );
+  const [sarvamApiKey, setSarvamApiKey] = useState(
+    () => localStorage.getItem('mwb_sarvam_key') || ''
+  );
   const [twilioAccountSid, setTwilioAccountSid] = useState(
     () => localStorage.getItem('mwb_twilio_sid') || ''
   );
@@ -199,15 +202,19 @@ export const VoiceFollowupModal: React.FC<VoiceFollowupModalProps> = ({
   );
   const [preferOfflineEco, setPreferOfflineEco] = useState(false);
 
-  // OTP Caller ID Registration State
+  // OTP Caller ID Registration & Cloud Save State
   const [otpValidationCode, setOtpValidationCode] = useState<string | null>(null);
   const [otpStatusMsg, setOtpStatusMsg] = useState<string | null>(null);
   const [isRequestingOtp, setIsRequestingOtp] = useState(false);
+  const [isSavingCloudConfig, setIsSavingCloudConfig] = useState(false);
+  const [cloudSaveMsg, setCloudSaveMsg] = useState<string | null>(null);
 
   // Server Status & Store
   const [pausedByTokenControl, setPausedByTokenControl] = useState(false);
   const [hasServerGeminiKey, setHasServerGeminiKey] = useState(false);
   const [hasServerElevenKey, setHasServerElevenKey] = useState(false);
+  const [hasServerSarvamKey, setHasServerSarvamKey] = useState(false);
+  const [activeVoiceProvider, setActiveVoiceProvider] = useState<string>('');
   const [campaigns, setCampaigns] = useState<VoiceCampaign[]>([]);
   const [activeCampaignId, setActiveCampaignId] = useState<string>('');
   const [recentCalls, setRecentCalls] = useState<VoiceCallRecord[]>([]);
@@ -223,7 +230,7 @@ export const VoiceFollowupModal: React.FC<VoiceFollowupModalProps> = ({
 
   const [selectedObjectId, setSelectedObjectId] = useState<string>('');
   const [campaignTask, setCampaignTask] = useState<string>(
-    'Sahayak AI pe Child Secure product par aaj ek question pooch kar update dena'
+    'Sahayak AI पे अपने Child Secure product पे कोई भी एक सवाल पूछ के अपडेट करना'
   );
   const [isPolishingTask, setIsPolishingTask] = useState(false);
   const [contactsText, setContactsText] = useState<string>(DEFAULT_10_CONTACTS);
@@ -232,6 +239,13 @@ export const VoiceFollowupModal: React.FC<VoiceFollowupModalProps> = ({
   const [isCreatingCampaign, setIsCreatingCampaign] = useState(false);
   const [isRunningRound, setIsRunningRound] = useState(false);
   const [lastSpokenPreview, setLastSpokenPreview] = useState<string | null>(null);
+
+  // 100% Real Human Voice Recording for Round 1 Opening
+  const [isRecordingTaskVoice, setIsRecordingTaskVoice] = useState(false);
+  const [taskVoiceClipId, setTaskVoiceClipId] = useState<string>('');
+  const [taskVoiceUrl, setTaskVoiceUrl] = useState<string | null>(null);
+  const [isUploadingTaskVoice, setIsUploadingTaskVoice] = useState(false);
+  const taskRecorderRef = useRef<MediaRecorder | null>(null);
 
   // Single 1-on-1 Call Simulator State
   const [recipientName, setRecipientName] = useState<string>('Rahul');
@@ -271,6 +285,7 @@ export const VoiceFollowupModal: React.FC<VoiceFollowupModalProps> = ({
     localStorage.setItem('mwb_eleven_key', elevenLabsKey);
     localStorage.setItem('mwb_eleven_voice_id', elevenLabsVoiceId);
     localStorage.setItem('mwb_gemini_key', geminiApiKey);
+    localStorage.setItem('mwb_sarvam_key', sarvamApiKey);
     localStorage.setItem('mwb_twilio_sid', twilioAccountSid);
     localStorage.setItem('mwb_twilio_token', twilioAuthToken);
     localStorage.setItem('mwb_twilio_from', twilioFromNumber);
@@ -283,6 +298,7 @@ export const VoiceFollowupModal: React.FC<VoiceFollowupModalProps> = ({
     elevenLabsKey,
     elevenLabsVoiceId,
     geminiApiKey,
+    sarvamApiKey,
     twilioAccountSid,
     twilioAuthToken,
     twilioFromNumber,
@@ -341,6 +357,7 @@ export const VoiceFollowupModal: React.FC<VoiceFollowupModalProps> = ({
       setPausedByTokenControl(Boolean(data.pausedByTokenControl));
       setHasServerGeminiKey(Boolean(data.hasServerGeminiKey));
       setHasServerElevenKey(Boolean(data.hasServerElevenLabsKey));
+      setHasServerSarvamKey(Boolean(data.hasServerSarvamKey));
       if (data.defaultVoiceId && !elevenLabsVoiceId) {
         setElevenLabsVoiceId(data.defaultVoiceId);
       }
@@ -387,8 +404,12 @@ export const VoiceFollowupModal: React.FC<VoiceFollowupModalProps> = ({
     interruptAgentSpeech();
     setIsSpeaking(true);
 
-    const canUseEleven = (elevenLabsKey.trim() || hasServerElevenKey) && elevenLabsVoiceId.trim();
-    if (canUseEleven) {
+    const hasAnyNeuralVoice =
+      ((elevenLabsKey.trim() || hasServerElevenKey) && elevenLabsVoiceId.trim()) ||
+      Boolean(sarvamApiKey.trim() || hasServerSarvamKey) ||
+      Boolean(geminiApiKey.trim() || hasServerGeminiKey);
+
+    if (hasAnyNeuralVoice) {
       try {
         const resp = await fetch('/api/voice-desk/tts', {
           method: 'POST',
@@ -397,9 +418,13 @@ export const VoiceFollowupModal: React.FC<VoiceFollowupModalProps> = ({
             text,
             elevenLabsApiKey: elevenLabsKey.trim(),
             voiceId: elevenLabsVoiceId.trim(),
+            sarvamApiKey: sarvamApiKey.trim(),
+            geminiApiKey: geminiApiKey.trim(),
           }),
         });
         if (resp.ok) {
+          const providerHeader = resp.headers.get('X-Voice-Provider') || 'neural-voice';
+          setActiveVoiceProvider(providerHeader);
           const blob = await resp.blob();
           const url = URL.createObjectURL(blob);
           const audio = new Audio(url);
@@ -418,6 +443,7 @@ export const VoiceFollowupModal: React.FC<VoiceFollowupModalProps> = ({
       } catch (_e) {}
     }
 
+    setActiveVoiceProvider('browser-fallback');
     if ('speechSynthesis' in window) {
       const utter = new SpeechSynthesisUtterance(text);
       const voices = window.speechSynthesis.getVoices();
@@ -430,13 +456,104 @@ export const VoiceFollowupModal: React.FC<VoiceFollowupModalProps> = ({
       } else {
         utter.lang = 'en-IN';
       }
-      utter.rate = 1.03;
+      utter.rate = 1.0;
       utter.onend = () => setIsSpeaking(false);
       utter.onerror = () => setIsSpeaking(false);
       window.speechSynthesis.speak(utter);
     } else {
       setIsSpeaking(false);
     }
+  };
+
+  // Save all 3 unified engine keys to Vultr Cloud Server (`data/voice-config.json`)
+  const handleSaveAllToVultrCloud = async () => {
+    setIsSavingCloudConfig(true);
+    setCloudSaveMsg(null);
+    try {
+      const resp = await fetch('/api/voice-desk/save-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ownerName,
+          ownerMobile,
+          geminiApiKey,
+          elevenLabsApiKey: elevenLabsKey,
+          elevenLabsVoiceId,
+          sarvamApiKey,
+          bolnaApiKey,
+          bolnaAgentId,
+          twilioAccountSid,
+          twilioAuthToken,
+          twilioFromNumber: twilioFromNumber || ownerMobile,
+          ownerWebhookUrl,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setCloudSaveMsg(`Error: ${data.error || 'Could not save config'}`);
+      } else {
+        const eng = data.connectedEngines || {};
+        setCloudSaveMsg(
+          `Saved to Vultr Cloud! Neural Voice: ${eng.voiceCloneOrNeuralTts ? 'ON' : 'Add Key'} | Hinglish Brain: ${
+            eng.geminiHinglishBrain ? 'Gemini 2.5' : 'Offline Rules'
+          } | Cloud Carrier: ${eng.cloudTelecomCarrier ? 'Connected' : 'Pending'}`
+        );
+        refreshServerStatus();
+      }
+    } catch (err: any) {
+      setCloudSaveMsg(err?.message || 'Save failed');
+    } finally {
+      setIsSavingCloudConfig(false);
+    }
+  };
+
+  // Record 100% Real Human Voice for Round 1 Opening (Zero AI Feel!)
+  const startRecordingRealTaskVoice = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      const chunks: BlobPart[] = [];
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data);
+      };
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+        if (taskVoiceUrl) URL.revokeObjectURL(taskVoiceUrl);
+        setTaskVoiceUrl(URL.createObjectURL(blob));
+        setIsUploadingTaskVoice(true);
+        try {
+          const b64 = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(String(reader.result || ''));
+            reader.onerror = reject;
+            reader.readAsDataURL(blob);
+          });
+          const up = await fetch('/api/voice-desk/upload-task-voice', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ audioBase64: b64, mimeType: blob.type || 'audio/webm' }),
+          });
+          const data = await up.json();
+          if (up.ok && data.clipId) {
+            setTaskVoiceClipId(data.clipId);
+          }
+        } catch (_e) {}
+        setIsUploadingTaskVoice(false);
+      };
+      taskRecorderRef.current = rec;
+      rec.start();
+      setIsRecordingTaskVoice(true);
+    } catch (_e) {
+      setStatusBanner('Microphone access denied for real voice recording.');
+    }
+  };
+
+  const stopRecordingRealTaskVoice = () => {
+    if (taskRecorderRef.current && taskRecorderRef.current.state !== 'inactive') {
+      taskRecorderRef.current.stop();
+    }
+    setIsRecordingTaskVoice(false);
   };
 
   // Sync Campaign Progress to Linked Board Sticky Note
@@ -487,6 +604,7 @@ export const VoiceFollowupModal: React.FC<VoiceFollowupModalProps> = ({
           intervalMinutes,
           maxAttempts,
           cloudProvider: 'auto',
+          customOpeningClipId: taskVoiceClipId || undefined,
           contacts: parsedContacts,
           bolnaApiKey: bolnaApiKey.trim(),
           bolnaAgentId: bolnaAgentId.trim(),
@@ -505,12 +623,15 @@ export const VoiceFollowupModal: React.FC<VoiceFollowupModalProps> = ({
       setCampaigns(data.campaigns || []);
       if (data.campaign?.id) {
         setActiveCampaignId(data.campaign.id);
-        const firstPerson = data.campaign.contacts?.[0]?.name || 'Rahul';
-        const sampleOpening = `Haan ${firstPerson}, ${ownerName} ke desk se automated follow-up call hai — aapko "${data.campaign.taskTitle}" complete karke confirmation dena hai. Jab tak confirm nahi hoga system har ${
-          intervalMinutes === 60 ? '1 ghante' : `${intervalMinutes} minute`
-        } mein follow-up leta rahega.`;
+        const firstPerson = data.campaign.contacts?.[0]?.name || 'भाई';
+        const sampleOpening = `अरे हाँ ${firstPerson}, ${ownerName} के ऑफिस डेस्क से कॉल था... सुनो यार, आज ना — ${data.campaign.taskTitle}... ये एक बार करके अपडेट कन्फर्म कर देना यार।`;
         setLastSpokenPreview(sampleOpening);
-        speakHinglishText(sampleOpening);
+        if (taskVoiceUrl) {
+          const audio = new Audio(taskVoiceUrl);
+          audio.play().catch(() => {});
+        } else {
+          speakHinglishText(sampleOpening);
+        }
       }
     } catch (err: any) {
       setStatusBanner(err?.message || 'Error launching campaign.');
@@ -973,8 +1094,17 @@ export const VoiceFollowupModal: React.FC<VoiceFollowupModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 pb-2 text-[11px]">
-            <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 font-medium">
-              Voice: {usingElevenLabs ? 'ElevenLabs Cloned' : 'Hindi/IN Voice'}
+            <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium">
+              Voice:{' '}
+              {activeVoiceProvider
+                ? activeVoiceProvider
+                : usingElevenLabs
+                  ? 'ElevenLabs Clone v2'
+                  : sarvamApiKey.trim() || hasServerSarvamKey
+                    ? 'Sarvam Bulbul v3'
+                    : usingGemini
+                      ? 'Gemini 2.5 Native Audio'
+                      : 'Add Key (Tab 3)'}
             </span>
             <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 font-medium">
               Brain: {usingGemini ? 'Gemini 2.5 Flash' : 'Hinglish Rules'}
@@ -1136,6 +1266,44 @@ export const VoiceFollowupModal: React.FC<VoiceFollowupModalProps> = ({
                       <option value={10}>Up to 10 Calls</option>
                     </select>
                   </div>
+                </div>
+
+                {/* Optional: Record 100% Real Human Voice for Round 1 (Zero AI Feel!) */}
+                <div className="p-2.5 rounded-lg bg-white border border-emerald-200 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-emerald-900">
+                      Optional: Record Your 100% Real Voice for Round 1
+                    </span>
+                    {!isRecordingTaskVoice ? (
+                      <button
+                        type="button"
+                        onClick={startRecordingRealTaskVoice}
+                        className="px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                      >
+                        <Mic className="w-3 h-3" /> Record Real Audio
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={stopRecordingRealTaskVoice}
+                        className="px-2.5 py-1 rounded-md bg-slate-900 text-white text-[11px] font-semibold flex items-center gap-1 animate-pulse cursor-pointer"
+                      >
+                        <Square className="w-3 h-3" /> Stop
+                      </button>
+                    )}
+                  </div>
+                  {taskVoiceUrl && (
+                    <div className="flex items-center justify-between gap-2">
+                      <audio src={taskVoiceUrl} controls className="h-7 flex-1" />
+                      <span className="text-[10px] font-semibold text-emerald-700 shrink-0">
+                        {isUploadingTaskVoice
+                          ? 'Uploading...'
+                          : taskVoiceClipId
+                            ? 'Real Voice Attached!'
+                            : 'Ready'}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <button
@@ -1772,40 +1940,70 @@ export const VoiceFollowupModal: React.FC<VoiceFollowupModalProps> = ({
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Gemini API Key (Live Hinglish Decision Engine)
-                  </label>
-                  <input
-                    type="password"
-                    value={geminiApiKey}
-                    onChange={(e) => setGeminiApiKey(e.target.value)}
-                    placeholder="AIza... (optional — works with Hinglish rules if blank)"
-                    className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg"
-                  />
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Gemini API Key (Brain + Native Audio)
+                    </label>
+                    <input
+                      type="password"
+                      value={geminiApiKey}
+                      onChange={(e) => setGeminiApiKey(e.target.value)}
+                      placeholder="AIza... (Hinglish Brain + WAV Voice)"
+                      className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Sarvam AI Key (Native Hinglish TTS)
+                    </label>
+                    <input
+                      type="password"
+                      value={sarvamApiKey}
+                      onChange={(e) => setSarvamApiKey(e.target.value)}
+                      placeholder="Optional Bulbul v3 key..."
+                      className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                    />
+                  </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
                   <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={preferOfflineEco}
                       onChange={(e) => setPreferOfflineEco(e.target.checked)}
                     />
-                    <span>Eco Offline Hinglish Mode (0 Tokens)</span>
+                    <span>Eco Rules Mode</span>
                   </label>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      speakHinglishText(
-                        `Haan Rahul, ${ownerName} ke desk se follow-up call hai — naya module test kar liya kya?`
-                      )
-                    }
-                    className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
-                  >
-                    <Play className="w-3.5 h-3.5" /> Test My Voice
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        speakHinglishText(
+                          `अरे हाँ भाई, ${ownerName} के ऑफिस डेस्क से कॉल था... यार आज Sahayak AI पे Child Secure product पे कोई भी एक सवाल पूछ के अपडेट दे देना।`
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5" /> Test Human Voice
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSavingCloudConfig}
+                      onClick={handleSaveAllToVultrCloud}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {isSavingCloudConfig ? 'Saving...' : 'Save All 3 to Vultr Cloud'}
+                    </button>
+                  </div>
                 </div>
+
+                {cloudSaveMsg && (
+                  <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-medium">
+                    {cloudSaveMsg}
+                  </div>
+                )}
               </div>
             </div>
           )}
